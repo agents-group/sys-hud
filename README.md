@@ -1,31 +1,66 @@
 # SysHUD · 桌面硬件悬浮窗
 
-常驻桌面的小卡片，实时显示 CPU / GPU / 内存的总量与已用比例，并用绿、橙、红三档配色提示负载；每个指标列出占用最高的 3 个应用。支持拖拽移动与"鼠标穿透"模式。
+> 常驻 Windows 桌面的硬件仪表盘：CPU / GPU / 内存实时占用、每核心负载细条、各指标 Top3 应用，支持鼠标穿透与托盘设置。
 
-每个指标在进度条下方给出一行细节：CPU 是线程数与型号；GPU 是型号与可用/总显存（如 `可用 9.9G/12.0G`）；内存是可用/总量（如 `可用 30G/63.73G`）以及内存类型、频率与条数（如 `DDR4 3200 ×2`）。
+<p>
+  <img alt="platform" src="https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-1f6feb?style=flat-square" />
+  <img alt="python" src="https://img.shields.io/badge/Python-3.11%2B-3776ab?style=flat-square&logo=python&logoColor=white" />
+  <img alt="qt" src="https://img.shields.io/badge/PySide6-6.12-41cd52?style=flat-square&logo=qt&logoColor=white" />
+  <a href="https://github.com/agents-group/sys-hud/releases/latest"><img alt="release" src="https://img.shields.io/github/v/release/agents-group/sys-hud?style=flat-square&color=34d399" /></a>
+</p>
 
-CPU 说明行右侧用一排细条替代线程数文字，每条对应一个逻辑核心：默认是与说明文字同色的低饱和灰蓝，≥80% 转为低饱和橙色，≥95% 才转为低饱和红色，可以直接看出是否有单核被打满。
+<img src="docs/assets/hud.png" alt="SysHUD 面板" width="320" />
 
-## 直接运行
+官网介绍：[agents-group.github.io/sys-hud](https://agents-group.github.io/sys-hud/)
 
-双击 `dist\SysHUD\SysHUD.exe` 即可（onedir 打包，`_internal` 目录需要和 exe 放在一起）。
+## 功能
 
-## 安装到用户目录（推荐）
+- **三项核心指标**：CPU、GPU、内存的总量与占用百分比，进度条 + 大号百分比。
+- **每核心负载**：CPU 说明行右侧用一排细条替代线程数，一条对应一个逻辑核心。
+- **Top3 应用**：每项指标列出占用最高的三个进程，带真实图标；自动过滤 `System`、`Memory Compression`、本程序自身等伪进程。
+- **硬件信息**：CPU 型号、GPU 型号、内存类型 / 频率 / 条数，以及可用 / 总显存与可用 / 总内存。
+- **不挡操作**：卡片可拖拽并记住位置；穿透模式下点击直接落到后面的窗口，鼠标悬停时整体淡出。
+- **托盘入口**：单击托盘图标打开设置，双击显示 / 隐藏，右键菜单含穿透与退出。
+- **低开销**：实测合计约 2.4% 单核占用，1.5 秒采样一次。
 
-Windows 11 默认把新托盘图标收进「^」溢出区；在受管控目录（例如带沙箱 ACL 的代码工作区）里运行时，资源管理器还可能完全不注册托盘图标。装到用户目录可以避开这类问题：
+## 界面说明
 
-```powershell
-.\install.ps1
-```
+| 区块 | 左侧 | 右侧 |
+| --- | --- | --- |
+| CPU | 型号（如 `i7-12700`） | 每逻辑核心细条（20 线程 → 20 条） |
+| GPU | 型号（如 `RTX 3060`） | 可用 / 总显存（如 `可用 10.1G/12.0G`） |
+| 内存 | 规格（如 `DDR4 3200 ×2`） | 可用 / 总量（如 `可用 30G/63.73G`） |
 
-脚本会把 `dist\SysHUD` 复制到 `%LOCALAPPDATA%\Programs\SysHUD` 并启动。如果图标仍在「^」里，到「设置 → 个性化 → 任务栏 → 其他系统托盘图标」把 SysHUD 打开即可固定到可见区域。
+三档状态：
 
-源码运行：
+- 绿色：正常余量
+- 橙色：有点吃力（CPU / GPU 70% / 75% 起）
+- 红色：接近吃满（CPU 88% / GPU 90% / 内存 92% 起）
+
+每核心细条使用更克制的配色：默认是与说明文字同色的低饱和灰蓝，≥80% 转低饱和橙色，≥95% 才转低饱和红色。
+
+## 安装
+
+### 下载安装（推荐）
+
+1. 到 [Releases](https://github.com/agents-group/sys-hud/releases/latest) 下载 `SysHUD-v1.0.0.zip`；
+2. 解压后双击 `SysHUD.exe`；
+3. 或者运行压缩包里的 `install.ps1`，安装到 `%LOCALAPPDATA%\Programs\SysHUD` 并启动。
+
+> 首次运行若提示“未知发布者”，选择“仍要运行”。程序不需要管理员权限。
+
+### 从源码运行
 
 ```powershell
 python -m pip install -r requirements.txt
 python run.pyw
 ```
+
+### 托盘图标看不到？
+
+Windows 11 默认把新图标收进任务栏的 `^` 溢出区。点击 `^` 即可看到 SysHUD；想常驻可见区，到「设置 → 个性化 → 任务栏 → 其他系统托盘图标」把 SysHUD 打开。
+
+另外，从带沙箱 ACL 的目录（例如受限的代码工作区）启动时，资源管理器可能完全不注册托盘图标。此时用 `install.ps1` 安装到用户目录即可。
 
 ## 交互
 
@@ -33,49 +68,58 @@ python run.pyw
 | --- | --- |
 | 拖动卡片 | 移动位置，自动记住 |
 | 右键卡片 | 菜单：设置 / 穿透 / 隐藏 / 退出 |
-| 托盘图标单击 | 打开设置面板 |
-| 托盘图标双击 | 显示 / 隐藏悬浮窗 |
-| 托盘图标右键 | 菜单：设置 / 显示 / 穿透 / 退出 |
+| 托盘单击 | 打开设置面板 |
+| 托盘双击 | 显示 / 隐藏悬浮窗 |
+| 托盘右键 | 菜单：设置 / 显示 / 穿透 / 退出 |
 
-穿透模式下窗口带 `WS_EX_TRANSPARENT`，鼠标点击会直接落到后面的窗口；鼠标移到卡片上时卡片整体淡到 16% 透明度，移开后恢复。要再进入设置，单击系统托盘里的绿色圆点图标（或再启动一次 exe，会唤起已有实例的设置面板）。
+穿透模式使用 `WS_EX_TRANSPARENT`，点击会直接落到后方窗口；鼠标进入卡片时整体淡到 16% 不透明度，离开后恢复。需要设置时单击托盘图标，或再启动一次程序唤起已有实例的设置面板。
 
 ## 设置项
 
 - 刷新频率：1s / 1.5s / 2s / 3s
-- 卡片不透明度：50% - 100%
-- 悬停不透明度：4% - 60%
+- 卡片不透明度：50% – 100%
+- 悬停不透明度：4% – 60%
 - 穿透模式、窗口置顶、开机自启
 - 重置位置、退出
 
-配置与日志位于 `%APPDATA%\SysHUD\`（`config.json`、`app.log`）。如果该目录不可写（只读安装位置、受限账户），会自动退回到 exe 同级的 `data\` 目录。
-
-## 数据来源
-
-- 采样进程：`resources\sampler.ps1`，由主程序以隐藏窗口常驻启动，通过 stdout 输出 JSON 行。
-- 首选路径：PowerShell 内嵌 C#（`Add-Type`）直接调用 PDH 性能计数器，单次采样约 20-30ms，可按进程统计 CPU / 内存 / GPU Engine。
-- 兜底路径：若 `Add-Type` 被策略或权限拦截，自动切到 WMI 性能类（`Win32_PerfFormattedData_*`）。数值仍可用，但每进程 GPU 占用为空。
-- GPU 总量优先用 `nvidia-smi` 轮询（2.5s），失败时回退到 PDH 的 GPU Engine 汇总。
-- 系统伪进程（`System`、`Memory Compression`、`vmmemWSL`、`Registry`、本程序自身等）不会出现在 Top3 里。
+配置与日志位于 `%APPDATA%\SysHUD\`（`config.json`、`app.log`）；该目录不可写时自动回退到 exe 同级的 `data\`。
 
 ## 性能开销
 
-在 i7-12700（20 线程）、1.5s 刷新间隔下实测 60s：
+i7-12700（20 线程）、1.5s 刷新，连续 60 秒实测：
 
-- 悬浮窗进程：约 1.0% 单核占用（0.05% 全机），私有内存约 129MB
-- 采样进程：约 1.5% 单核占用（0.07% 全机），私有内存约 80MB
-- 合计：约 2.4% 单核 / 0.12% 全机
+| 进程 | CPU（单核） | CPU（全机） | 私有内存 |
+| --- | --- | --- | --- |
+| 悬浮窗 `SysHUD.exe` | 0.96% | 0.05% | 129 MB |
+| 采样 `sampler.ps1` | 1.46% | 0.07% | 80 MB |
+| 合计 | **2.42%** | **0.12%** | 约 210 MB |
 
-每核心数据与 CPU 总占用来自同一个 `\Processor(*)\% Processor Time` 计数器数组，单次采样仍在 20-30ms；点阵每 1.5s 才重绘一次，额外开销可以忽略。
+每核心数据与 CPU 总占用来自同一个 `\Processor(*)\% Processor Time` 计数器数组，单次采样约 20–30ms；细条每 1.5 秒才重绘一次。
 
-## 重新打包
+## 数据来源
 
-需要 PySide6 + PyInstaller：
+- 采样进程：`resources/sampler.ps1`，由主程序以隐藏窗口常驻启动，通过 stdout 输出 JSON 行。
+- 首选路径：PowerShell 内嵌 C#（`Add-Type`）直接调用 PDH 性能计数器，按进程统计 CPU / 内存 / GPU Engine。
+- 兜底路径：`Add-Type` 被策略或权限拦截时，自动切到 WMI 性能类（`Win32_PerfFormattedData_*`）。数值仍可用，但每进程 GPU 占用为空。
+- GPU 总量优先用 `nvidia-smi` 轮询（2.5s），失败时回退到 PDH 的 GPU Engine 汇总。
+- 内存规格来自 `Win32_PhysicalMemory`（类型 / 频率 / 条数），只在启动时读取一次。
+
+## 构建
+
+需要 Python 3.11+、PySide6 与 PyInstaller：
+
+```powershell
+python -m pip install -r requirements.txt pyinstaller
+.\build.ps1
+```
+
+或手动执行：
 
 ```powershell
 pyinstaller --noconfirm --windowed --name SysHUD --icon resources\icon.ico --add-data "resources/sampler.ps1;resources" run.pyw
 ```
 
-或直接运行 `build.ps1`（会自动寻找 venv 里的 pyinstaller）。产物在 `dist\SysHUD\`。
+产物在 `dist\SysHUD\`（onedir，`_internal` 需与 exe 一起分发）。
 
 ## 自检
 
@@ -83,10 +127,21 @@ pyinstaller --noconfirm --windowed --name SysHUD --icon resources\icon.ico --add
 python tests\selftest.py
 ```
 
-离屏验证三档阈值、悬停淡出/恢复、Top3 排序与系统进程过滤。
+离屏验证三档阈值、悬停淡出 / 恢复、Top3 排序、系统进程过滤、每核心数据与内存规格解析。
+
+## 目录结构
+
+```text
+app/            主程序（窗口、绘制、采样、设置、Win32 调用）
+resources/      sampler.ps1 与图标
+tests/          离屏自检
+docs/           GitHub Pages 官网
+build.ps1       PyInstaller 打包
+install.ps1     安装到 %LOCALAPPDATA%\Programs\SysHUD
+```
 
 ## 已知限制
 
 - 每进程 GPU 占用依赖 PDH 的 `GPU Engine` 计数器；WMI 兜底模式下只显示 GPU 总占用。
 - 多显卡机器取显存最大的那块（通常是独显）。
-- 托盘图标位于系统托盘的隐藏图标区时，需要先在任务栏设置里固定。
+- 托盘图标位于隐藏图标区时，需要先在任务栏设置里固定。

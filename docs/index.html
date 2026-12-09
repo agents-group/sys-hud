@@ -1,0 +1,565 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>SysHUD · 桌面硬件监视器</title>
+  <meta name="description" content="Windows 桌面悬浮硬件监视器：CPU / GPU / 内存实时占用、每核心负载、Top3 应用，支持鼠标穿透与托盘设置。" />
+  <link rel="icon" href="assets/icon.png" />
+  <style>
+    :root {
+      --bg: #070a10;
+      --panel: #111722;
+      --panel-soft: #0d121b;
+      --text: #e9eef7;
+      --muted: #8d99ad;
+      --dim: #6f7a8d;
+      --green: #4ade80;
+      --amber: #fbbf24;
+      --red: #fb7185;
+      --cpu: #6ea8ff;
+      --gpu: #4fd1c5;
+      --mem: #b98cff;
+      --line: rgba(255, 255, 255, 0.08);
+    }
+
+    * { box-sizing: border-box; }
+
+    html { scroll-behavior: smooth; }
+
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+      line-height: 1.65;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    a { color: inherit; text-decoration: none; }
+
+    .glow {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      background:
+        radial-gradient(600px 400px at 82% 4%, rgba(96, 128, 255, 0.16), transparent 70%),
+        radial-gradient(520px 360px at 8% 18%, rgba(79, 209, 197, 0.08), transparent 70%);
+      z-index: 0;
+    }
+
+    .wrap {
+      position: relative;
+      z-index: 1;
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 0 24px;
+    }
+
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 22px 0;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+    }
+
+    .brand img { width: 34px; height: 34px; border-radius: 9px; }
+
+    .brand small {
+      display: block;
+      font-size: 11px;
+      font-weight: 400;
+      color: var(--dim);
+      letter-spacing: 0.12em;
+    }
+
+    nav {
+      display: flex;
+      align-items: center;
+      gap: 22px;
+      font-size: 14px;
+      color: var(--muted);
+    }
+
+    nav a:hover { color: var(--text); }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 18px;
+      border-radius: 10px;
+      font-size: 14px;
+      font-weight: 600;
+      border: 1px solid var(--line);
+      transition: transform 0.15s ease, background 0.15s ease, border-color 0.15s ease;
+    }
+
+    .btn:hover { transform: translateY(-1px); }
+
+    .btn-primary {
+      background: linear-gradient(180deg, #38d47f, #22b866);
+      color: #06210f;
+      border-color: transparent;
+      box-shadow: 0 10px 30px rgba(52, 211, 153, 0.22);
+    }
+
+    .btn-ghost { background: rgba(255, 255, 255, 0.03); color: var(--text); }
+    .btn-ghost:hover { background: rgba(255, 255, 255, 0.07); }
+
+    .hero {
+      display: grid;
+      grid-template-columns: 1.15fr 0.85fr;
+      gap: 48px;
+      align-items: center;
+      padding: 56px 0 72px;
+    }
+
+    .kicker {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      letter-spacing: 0.16em;
+      color: var(--dim);
+      text-transform: uppercase;
+      margin-bottom: 18px;
+    }
+
+    .kicker::before {
+      content: "";
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--green);
+      box-shadow: 0 0 12px var(--green);
+    }
+
+    h1 {
+      font-size: clamp(34px, 4.6vw, 56px);
+      line-height: 1.12;
+      margin: 0 0 18px;
+      letter-spacing: -0.02em;
+    }
+
+    h1 span {
+      background: linear-gradient(100deg, #7ee7ff, #6ee7b7 55%, #c4b5fd);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+    }
+
+    .lede {
+      font-size: 17px;
+      color: var(--muted);
+      max-width: 520px;
+      margin: 0 0 28px;
+    }
+
+    .cta { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 26px; }
+
+    .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+
+    .chip {
+      font-size: 12px;
+      color: var(--muted);
+      border: 1px solid var(--line);
+      background: rgba(255, 255, 255, 0.02);
+      border-radius: 999px;
+      padding: 5px 12px;
+    }
+
+    .hero-shot {
+      position: relative;
+      display: flex;
+      justify-content: center;
+    }
+
+    .hero-shot::before {
+      content: "";
+      position: absolute;
+      inset: 12% 6% 6%;
+      background: radial-gradient(closest-side, rgba(96, 128, 255, 0.25), transparent 72%);
+      filter: blur(20px);
+      z-index: -1;
+    }
+
+    .hero-shot img {
+      width: min(100%, 330px);
+      border-radius: 26px;
+      box-shadow: 0 30px 80px rgba(0, 0, 0, 0.55);
+    }
+
+    section { padding: 64px 0; }
+
+    .section-head { margin-bottom: 34px; }
+
+    .section-head h2 {
+      font-size: clamp(24px, 2.6vw, 32px);
+      margin: 0 0 8px;
+      letter-spacing: -0.01em;
+    }
+
+    .section-head p { margin: 0; color: var(--muted); font-size: 15px; }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 16px;
+    }
+
+    .card {
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.035), rgba(255, 255, 255, 0.012));
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      padding: 22px;
+    }
+
+    .card h3 {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 16px;
+      margin: 0 0 8px;
+    }
+
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      flex: none;
+    }
+
+    .dot.cpu { background: var(--cpu); box-shadow: 0 0 10px rgba(110, 168, 255, 0.6); }
+    .dot.gpu { background: var(--gpu); box-shadow: 0 0 10px rgba(79, 209, 197, 0.6); }
+    .dot.mem { background: var(--mem); box-shadow: 0 0 10px rgba(185, 140, 255, 0.6); }
+
+    .card p { margin: 0; color: var(--muted); font-size: 14px; }
+
+    .split {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 40px;
+      align-items: center;
+    }
+
+    .states { display: grid; gap: 14px; margin-top: 22px; }
+
+    .state {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding: 14px 16px;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.02);
+    }
+
+    .state .swatch {
+      width: 44px;
+      height: 6px;
+      border-radius: 3px;
+      flex: none;
+    }
+
+    .state strong { font-size: 14px; }
+    .state span { display: block; font-size: 13px; color: var(--dim); }
+
+    pre {
+      background: #0b0f17;
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 18px 20px;
+      overflow-x: auto;
+      font-family: "Cascadia Mono", "Consolas", monospace;
+      font-size: 13px;
+      color: #c9d4e6;
+    }
+
+    code.inline {
+      font-family: "Cascadia Mono", "Consolas", monospace;
+      font-size: 0.92em;
+      background: rgba(255, 255, 255, 0.06);
+      border-radius: 5px;
+      padding: 1px 6px;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 14px;
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      overflow: hidden;
+    }
+
+    th, td {
+      text-align: left;
+      padding: 13px 18px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    th { color: var(--dim); font-weight: 500; background: rgba(255, 255, 255, 0.025); }
+    tr:last-child td { border-bottom: none; }
+    td strong { color: var(--text); }
+
+    .faq { display: grid; gap: 12px; }
+
+    details {
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.02);
+      padding: 14px 18px;
+    }
+
+    details summary {
+      cursor: pointer;
+      font-weight: 600;
+      font-size: 14px;
+      list-style: none;
+    }
+
+    details summary::-webkit-details-marker { display: none; }
+    details summary::before { content: "+ "; color: var(--dim); }
+    details[open] summary::before { content: "− "; }
+    details p { margin: 10px 0 0; color: var(--muted); font-size: 14px; }
+
+    footer {
+      border-top: 1px solid var(--line);
+      padding: 28px 0 40px;
+      color: var(--dim);
+      font-size: 13px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      justify-content: space-between;
+    }
+
+    @media (max-width: 900px) {
+      .hero, .split { grid-template-columns: 1fr; }
+      .hero { padding: 36px 0 48px; gap: 36px; }
+      .hero-shot { order: -1; }
+      .grid { grid-template-columns: 1fr 1fr; }
+      nav a:not(.btn) { display: none; }
+    }
+
+    @media (max-width: 600px) {
+      .grid { grid-template-columns: 1fr; }
+      section { padding: 48px 0; }
+      th, td { padding: 11px 12px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="glow"></div>
+
+  <div class="wrap">
+    <header>
+      <div class="brand">
+        <img src="assets/icon.png" alt="SysHUD" />
+        <div>
+          SysHUD
+          <small>DESKTOP HARDWARE HUD</small>
+        </div>
+      </div>
+      <nav>
+        <a href="#features">功能</a>
+        <a href="#perf">开销</a>
+        <a href="#install">安装</a>
+        <a class="btn btn-ghost" href="https://github.com/agents-group/sys-hud">GitHub</a>
+        <a class="btn btn-primary" href="https://github.com/agents-group/sys-hud/releases/latest">下载</a>
+      </nav>
+    </header>
+
+    <main>
+      <div class="hero">
+        <div>
+          <div class="kicker">Windows 10 / 11</div>
+          <h1>桌面上的一眼<br /><span>硬件仪表盘</span></h1>
+          <p class="lede">
+            CPU、GPU、内存的实时占用，每核心负载条，以及各自占用最高的三个应用。
+            常驻桌面、可拖拽、可鼠标穿透，需要时从托盘打开设置。
+          </p>
+          <div class="cta">
+            <a class="btn btn-primary" href="https://github.com/agents-group/sys-hud/releases/latest">下载最新版</a>
+            <a class="btn btn-ghost" href="https://github.com/agents-group/sys-hud">查看源码</a>
+          </div>
+          <div class="chips">
+            <span class="chip">221 × 412 紧凑卡片</span>
+            <span class="chip">单核约 2.4% 开销</span>
+            <span class="chip">绿色 / 橙色 / 红色三档</span>
+            <span class="chip">托盘图标入口</span>
+          </div>
+        </div>
+        <div class="hero-shot">
+          <img src="assets/hud.png" alt="SysHUD 悬浮面板" />
+        </div>
+      </div>
+
+      <section id="features">
+        <div class="section-head">
+          <h2>你真正会盯着看的信息</h2>
+          <p>不做图表堆砌，只保留判断"现在卡不卡"所需的那几项。</p>
+        </div>
+        <div class="grid">
+          <div class="card">
+            <h3><span class="dot cpu"></span>CPU 每核心细条</h3>
+            <p>线程位置直接换成每逻辑核心一条细条。默认与文字同色的低饱和灰蓝，≥80% 转橙，≥95% 才转红，单核被打满一眼可见。</p>
+          </div>
+          <div class="card">
+            <h3><span class="dot gpu"></span>显存可用量</h3>
+            <p>GPU 型号在左，右侧直接给可用 / 总显存（如 10.1G/12.0G），不用自己拿总量减已用。</p>
+          </div>
+          <div class="card">
+            <h3><span class="dot mem"></span>内存规格</h3>
+            <p>可用 / 总量之外，还显示内存类型、频率与条数（DDR4 3200 ×2），换机或排查时不用再开别的工具。</p>
+          </div>
+          <div class="card">
+            <h3><span class="dot cpu"></span>Top3 应用</h3>
+            <p>每个指标列出占用最高的三个进程，带真实图标，并过滤 System、Memory Compression、本程序自身等伪进程。</p>
+          </div>
+          <div class="card">
+            <h3><span class="dot gpu"></span>鼠标穿透</h3>
+            <p>穿透模式下点击直接落到后面的窗口；鼠标移到卡片上时整体淡到 16%，移开恢复，不挡视线也不误触。</p>
+          </div>
+          <div class="card">
+            <h3><span class="dot mem"></span>拖拽与记忆</h3>
+            <p>拖动即移动并自动记住位置；右键有设置、穿透、隐藏、退出，托盘单击直接打开设置面板。</p>
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <div class="split">
+          <div>
+            <div class="section-head">
+              <h2>三档状态，一眼判断</h2>
+              <p>进度条与百分比共用同一套阈值，颜色只表达状态，不抢信息。</p>
+            </div>
+            <div class="states">
+              <div class="state">
+                <span class="swatch" style="background: linear-gradient(90deg,#22c55e,#4ade80)"></span>
+                <div><strong>绿色 · 正常</strong><span>仍有充足余量，不需要处理</span></div>
+              </div>
+              <div class="state">
+                <span class="swatch" style="background: linear-gradient(90deg,#f59e0b,#fbbf24)"></span>
+                <div><strong>橙色 · 有点吃力</strong><span>开始接近瓶颈，留意后台任务</span></div>
+              </div>
+              <div class="state">
+                <span class="swatch" style="background: linear-gradient(90deg,#ef4444,#fb7185)"></span>
+                <div><strong>红色 · 吃满</strong><span>已经影响响应，考虑关掉大户</span></div>
+              </div>
+            </div>
+          </div>
+          <div>
+            <div class="section-head">
+              <h2>数据从哪来</h2>
+              <p>不装驱动、不读第三方服务，走 Windows 自带的性能计数器。</p>
+            </div>
+            <p style="color:var(--muted);font-size:14px;margin-top:0">
+              主程序启动一个隐藏的 PowerShell 采样进程，通过 PDH 的
+              <code class="inline">\Processor(*)\% Processor Time</code>、
+              <code class="inline">\Process(*)\Working Set - Private</code>、
+              <code class="inline">\GPU Engine(*)\Utilization Percentage</code>
+              读取数据；<code class="inline">Add-Type</code> 被策略拦截时自动回退到 WMI 性能类。
+              GPU 总量优先用 <code class="inline">nvidia-smi</code>，失败时回退到 PDH 汇总。
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section id="perf">
+        <div class="section-head">
+          <h2>开销实测</h2>
+          <p>i7-12700（20 线程）、1.5 秒刷新，连续 60 秒采样。</p>
+        </div>
+        <table>
+          <thead>
+            <tr><th>进程</th><th>CPU（单核）</th><th>CPU（全机）</th><th>私有内存</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>悬浮窗 SysHUD.exe</td><td><strong>0.96%</strong></td><td>0.05%</td><td>129 MB</td></tr>
+            <tr><td>采样 sampler.ps1</td><td><strong>1.46%</strong></td><td>0.07%</td><td>80 MB</td></tr>
+            <tr><td>合计</td><td><strong>2.42%</strong></td><td>0.12%</td><td>约 210 MB</td></tr>
+          </tbody>
+        </table>
+        <p style="color:var(--dim);font-size:13px;margin:14px 2px 0">
+          每核心数据与 CPU 总占用来自同一个计数器数组，单次采样约 20–30ms；细条每 1.5 秒才重绘一次。
+        </p>
+      </section>
+
+      <section id="install">
+        <div class="split">
+          <div>
+            <div class="section-head">
+              <h2>安装</h2>
+              <p>免安装，解压即用；建议放到用户目录，托盘图标更稳。</p>
+            </div>
+            <pre><code># 1. 从 Releases 下载 SysHUD-v1.0.0.zip 并解压
+# 2. 双击目录里的 SysHUD.exe
+#    或运行安装脚本：
+.\install.ps1</code></pre>
+            <p style="color:var(--muted);font-size:14px">
+              安装脚本会把程序复制到
+              <code class="inline">%LOCALAPPDATA%\Programs\SysHUD</code> 并启动。
+              首次运行若 Windows 提示"未知发布者"，选择"仍要运行"即可。
+            </p>
+          </div>
+          <div>
+            <div class="section-head">
+              <h2>托盘图标在哪</h2>
+              <p>Windows 11 默认把新图标收进任务栏的「^」溢出区。</p>
+            </div>
+            <p style="color:var(--muted);font-size:14px">
+              点击任务栏的 <code class="inline">^</code> 就能看到 SysHUD；
+              想让它常驻可见区，到「设置 → 个性化 → 任务栏 → 其他系统托盘图标」把 SysHUD 打开。
+              单击图标打开设置面板，双击显示 / 隐藏悬浮窗，右键是完整菜单。
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <div class="section-head">
+          <h2>常见问题</h2>
+        </div>
+        <div class="faq">
+          <details>
+            <summary>为什么托盘里找不到图标？</summary>
+            <p>先看任务栏的 <code class="inline">^</code> 溢出区。Win11 对新图标默认折叠；若在"其他系统托盘图标"里被关掉，图标会完全不显示。另外，从带沙箱 ACL 的目录启动时资源管理器可能不注册图标，建议用 <code class="inline">install.ps1</code> 安装到用户目录。</p>
+          </details>
+          <details>
+            <summary>需要管理员权限吗？</summary>
+            <p>不需要。程序只读性能计数器与自身配置，配置写在 <code class="inline">%APPDATA%\SysHUD</code>。</p>
+          </details>
+          <details>
+            <summary>支持哪些系统？</summary>
+            <p>Windows 10 / 11 x64。GPU 的每进程占用依赖 PDH 的 GPU Engine 计数器；部分老驱动或 WMI 兜底模式下只显示总占用。</p>
+          </details>
+          <details>
+            <summary>会不会影响游戏帧数？</summary>
+            <p>实测合计约 2.4% 单核、0.12% 全机占用，每 1.5 秒采样一次。若在意极限帧率，可在设置里把刷新间隔调到 3 秒。</p>
+          </details>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      <span>SysHUD · Windows 10 / 11 · 纯本地运行，不联网</span>
+      <span>
+        <a href="https://github.com/agents-group/sys-hud">GitHub</a> ·
+        <a href="https://github.com/agents-group/sys-hud/releases">Releases</a>
+      </span>
+    </footer>
+  </div>
+</body>
+</html>

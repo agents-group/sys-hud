@@ -1,0 +1,1 @@
+"""SysHUD desktop hardware monitor."""

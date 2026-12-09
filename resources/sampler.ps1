@@ -1,0 +1,484 @@
+param(
+  [int]$ParentPid = 0,
+  [int]$IntervalMs = 1500,
+  [switch]$ForceWmi
+)
+
+$ErrorActionPreference = 'Continue'
+
+$cs = @'
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+
+namespace HwSampler
+{
+    public class Sampler
+    {
+        [DllImport("pdh.dll", CharSet = CharSet.Unicode, EntryPoint = "PdhOpenQueryW")]
+        private static extern uint PdhOpenQuery(string src, IntPtr userData, out IntPtr query);
+
+        [DllImport("pdh.dll", CharSet = CharSet.Unicode, EntryPoint = "PdhAddEnglishCounterW")]
+        private static extern uint PdhAddEnglishCounter(IntPtr query, string path, IntPtr userData, out IntPtr counter);
+
+        [DllImport("pdh.dll")]
+        private static extern uint PdhCollectQueryData(IntPtr query);
+
+        [DllImport("pdh.dll", CharSet = CharSet.Unicode)]
+        private static extern uint PdhGetFormattedCounterArray(IntPtr counter, uint fmt, ref uint bufferSize, out uint itemCount, IntPtr buffer);
+
+        [DllImport("kernel32.dll")]
+        private static extern bool GlobalMemoryStatusEx(ref MEMORYSTATUSEX lpBuffer);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MEMORYSTATUSEX
+        {
+            public uint dwLength;
+            public uint dwMemoryLoad;
+            public ulong ullTotalPhys;
+            public ulong ullAvailPhys;
+            public ulong ullTotalPageFile;
+            public ulong ullAvailPageFile;
+            public ulong ullTotalVirtual;
+            public ulong ullAvailVirtual;
+            public ulong ullAvailExtendedVirtual;
+        }
+
+        [StructLayout(LayoutKind.Explicit)]
+        private struct FmtVal
+        {
+            [FieldOffset(0)] public uint status;
+            [FieldOffset(8)] public double value;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct FmtItem
+        {
+            public IntPtr name;
+            public FmtVal val;
+        }
+
+        private const uint PDH_FMT_DOUBLE = 0x200;
+        private const uint PDH_MORE_DATA = 0x800007D2;
+
+        private readonly IntPtr query;
+        private readonly IntPtr cCpuAll;
+        private readonly IntPtr cMemAvail;
+        private readonly IntPtr cProcId;
+        private readonly IntPtr cProcCpu;
+        private readonly IntPtr cProcMem;
+        private readonly IntPtr cGpuEngine;
+        private readonly int cores = Environment.ProcessorCount;
+
+        private class AppAgg
+        {
+            public string Name;
+            public double Cpu;
+            public double Mem;
+            public double Gpu;
+            public int Pid;
+            public double BestMem;
+            public double Score;
+        }
+
+        public Sampler()
+        {
+            IntPtr q;
+            uint r = PdhOpenQuery(null, IntPtr.Zero, out q);
+            if (r != 0) throw new Exception("PdhOpenQuery 0x" + r.ToString("X8"));
+            query = q;
+
+            AddCounter(@"\Processor(*)\% Processor Time", out cCpuAll);
+            AddCounter(@"\Memory\Available MBytes", out cMemAvail);
+            AddCounter(@"\Process(*)\ID Process", out cProcId);
+            AddCounter(@"\Process(*)\% Processor Time", out cProcCpu);
+            AddCounter(@"\Process(*)\Working Set - Private", out cProcMem);
+            AddCounter(@"\GPU Engine(*)\Utilization Percentage", out cGpuEngine);
+
+            PdhCollectQueryData(query);
+            System.Threading.Thread.Sleep(150);
+            PdhCollectQueryData(query);
+        }
+
+        private void AddCounter(string path, out IntPtr handle)
+        {
+            IntPtr h;
+            uint r = PdhAddEnglishCounter(query, path, IntPtr.Zero, out h);
+            if (r != 0) throw new Exception("PdhAddEnglishCounter " + path + " 0x" + r.ToString("X8"));
+            handle = h;
+        }
+
+        private static Dictionary<string, double> ReadArray(IntPtr counter)
+        {
+            var dict = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+            uint size = 0;
+            uint count = 0;
+            uint r = PdhGetFormattedCounterArray(counter, PDH_FMT_DOUBLE, ref size, out count, IntPtr.Zero);
+            if (r != PDH_MORE_DATA || size == 0) return dict;
+
+            IntPtr buffer = Marshal.AllocHGlobal((int)size);
+            try
+            {
+                r = PdhGetFormattedCounterArray(counter, PDH_FMT_DOUBLE, ref size, out count, buffer);
+                if (r != 0) return dict;
+                int itemSize = Marshal.SizeOf(typeof(FmtItem));
+                for (int i = 0; i < count; i++)
+                {
+                    IntPtr p = new IntPtr(buffer.ToInt64() + (long)i * itemSize);
+                    FmtItem item = (FmtItem)Marshal.PtrToStructure(p, typeof(FmtItem));
+                    string name = Marshal.PtrToStringUni(item.name);
+                    if (!string.IsNullOrEmpty(name)) dict[name] = item.val.value;
+                }
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(buffer);
+            }
+            return dict;
+        }
+
+        private static string BaseName(string instance)
+        {
+            int idx = instance.IndexOf('#');
+            return idx > 0 ? instance.Substring(0, idx) : instance;
+        }
+
+        private static int ParsePid(string gpuInstance)
+        {
+            if (gpuInstance == null || !gpuInstance.StartsWith("pid_", StringComparison.Ordinal)) return 0;
+            int start = 4;
+            int end = gpuInstance.IndexOf('_', start);
+            if (end <= start) return 0;
+            int pid;
+            return int.TryParse(gpuInstance.Substring(start, end - start), out pid) ? pid : 0;
+        }
+
+        private static string EngineKey(string gpuInstance)
+        {
+            int luid = gpuInstance.IndexOf("luid_", StringComparison.Ordinal);
+            int eng = gpuInstance.IndexOf("engtype_", StringComparison.Ordinal);
+            if (luid < 0) return gpuInstance;
+            return gpuInstance.Substring(luid, gpuInstance.Length - luid);
+        }
+
+        public Hashtable Sample()
+        {
+            var sw = Stopwatch.StartNew();
+            var timing = new Hashtable();
+
+            PdhCollectQueryData(query);
+            timing["collect"] = sw.ElapsedMilliseconds;
+            sw.Restart();
+
+            Dictionary<string, double> cpuAll = ReadArray(cCpuAll);
+            double cpu = 0;
+            foreach (KeyValuePair<string, double> kv in cpuAll)
+            {
+                if (string.Equals(kv.Key, "_Total", StringComparison.OrdinalIgnoreCase))
+                {
+                    cpu = kv.Value;
+                    break;
+                }
+            }
+            if (cpu < 0) cpu = 0;
+            if (cpu > 100) cpu = 100;
+            timing["cpu"] = sw.ElapsedMilliseconds;
+            sw.Restart();
+
+            MEMORYSTATUSEX mem = new MEMORYSTATUSEX();
+            mem.dwLength = (uint)Marshal.SizeOf(typeof(MEMORYSTATUSEX));
+            ulong totalPhys = 0;
+            ulong availPhys = 0;
+            if (GlobalMemoryStatusEx(ref mem))
+            {
+                totalPhys = mem.ullTotalPhys;
+                availPhys = mem.ullAvailPhys;
+            }
+            else
+            {
+                double availMb = 0;
+                foreach (KeyValuePair<string, double> kv in ReadArray(cMemAvail)) { availMb = kv.Value; break; }
+                availPhys = (ulong)(availMb * 1024 * 1024);
+            }
+            ulong usedPhys = totalPhys >= availPhys ? totalPhys - availPhys : 0;
+            timing["mem"] = sw.ElapsedMilliseconds;
+            sw.Restart();
+
+            Dictionary<string, double> ids = ReadArray(cProcId);
+            timing["ids"] = sw.ElapsedMilliseconds;
+            sw.Restart();
+            Dictionary<string, double> cpus = ReadArray(cProcCpu);
+            timing["procCpu"] = sw.ElapsedMilliseconds;
+            sw.Restart();
+            Dictionary<string, double> mems = ReadArray(cProcMem);
+            timing["procMem"] = sw.ElapsedMilliseconds;
+            sw.Restart();
+            Dictionary<string, double> gpus = ReadArray(cGpuEngine);
+            timing["gpuEngine"] = sw.ElapsedMilliseconds;
+            sw.Restart();
+
+            var apps = new Dictionary<string, AppAgg>(StringComparer.OrdinalIgnoreCase);
+            var pidToName = new Dictionary<int, string>();
+
+            foreach (KeyValuePair<string, double> kv in ids)
+            {
+                string inst = kv.Key;
+                string baseName = BaseName(inst);
+                if (baseName.Length == 0) continue;
+                if (string.Equals(baseName, "_Total", StringComparison.OrdinalIgnoreCase)) continue;
+                if (string.Equals(baseName, "Idle", StringComparison.OrdinalIgnoreCase)) continue;
+
+                int pid = (int)kv.Value;
+                double procCpu = 0;
+                cpus.TryGetValue(inst, out procCpu);
+                procCpu = procCpu / cores;
+                if (procCpu < 0) procCpu = 0;
+
+                double procMem = 0;
+                mems.TryGetValue(inst, out procMem);
+                if (procMem < 0) procMem = 0;
+
+                AppAgg agg;
+                if (!apps.TryGetValue(baseName, out agg))
+                {
+                    agg = new AppAgg();
+                    agg.Name = baseName;
+                    apps[baseName] = agg;
+                }
+                agg.Cpu += procCpu;
+                agg.Mem += procMem;
+                if (procMem >= agg.BestMem)
+                {
+                    agg.BestMem = procMem;
+                    agg.Pid = pid;
+                }
+                if (pid > 0) pidToName[pid] = baseName;
+            }
+
+            var pidGpu = new Dictionary<int, double>();
+            var engineTotals = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+            foreach (KeyValuePair<string, double> kv in gpus)
+            {
+                if (kv.Value <= 0) continue;
+                int pid = ParsePid(kv.Key);
+                double cur;
+                if (pid > 0)
+                {
+                    pidGpu.TryGetValue(pid, out cur);
+                    pidGpu[pid] = cur + kv.Value;
+                }
+                string eng = EngineKey(kv.Key);
+                engineTotals.TryGetValue(eng, out cur);
+                engineTotals[eng] = cur + kv.Value;
+            }
+
+            foreach (KeyValuePair<int, double> kv in pidGpu)
+            {
+                string baseName;
+                if (!pidToName.TryGetValue(kv.Key, out baseName)) continue;
+                AppAgg agg;
+                if (!apps.TryGetValue(baseName, out agg)) continue;
+                double v = kv.Value;
+                if (v > 100) v = 100;
+                agg.Gpu += v;
+            }
+
+            double gpuFallback = 0;
+            foreach (KeyValuePair<string, double> kv in engineTotals)
+            {
+                if (kv.Value > gpuFallback) gpuFallback = kv.Value;
+            }
+            if (gpuFallback > 100) gpuFallback = 100;
+
+            var list = new List<AppAgg>(apps.Values);
+            foreach (AppAgg a in list)
+            {
+                if (a.Cpu > 100) a.Cpu = 100;
+                if (a.Gpu > 100) a.Gpu = 100;
+                a.Score = a.Cpu + a.Gpu + (a.Mem / 1073741824.0) * 2.0;
+            }
+            list.Sort(delegate (AppAgg x, AppAgg y) { return y.Score.CompareTo(x.Score); });
+
+            var arr = new ArrayList();
+            int limit = list.Count < 40 ? list.Count : 40;
+            for (int i = 0; i < limit; i++)
+            {
+                AppAgg a = list[i];
+                if (a.Score < 0.05 && a.Mem < 50 * 1024 * 1024) continue;
+                Hashtable h = new Hashtable();
+                h["name"] = a.Name;
+                h["cpu"] = Math.Round(a.Cpu, 1);
+                h["mem"] = (double)a.Mem;
+                h["gpu"] = Math.Round(a.Gpu, 1);
+                h["pid"] = a.Pid;
+                arr.Add(h);
+            }
+            timing["agg"] = sw.ElapsedMilliseconds;
+
+            Hashtable result = new Hashtable();
+            result["t"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            result["cpu"] = Math.Round(cpu, 1);
+            result["cores"] = cores;
+            result["memTotal"] = (double)totalPhys;
+            result["memUsed"] = (double)usedPhys;
+            result["gpuFallback"] = Math.Round(gpuFallback, 1);
+            result["apps"] = arr;
+            result["ms"] = timing;
+            return result;
+        }
+    }
+}
+'@
+
+$native = $true
+$sampler = $null
+$compileError = ''
+if ($ForceWmi) {
+  $native = $false
+  $compileError = 'forced by -ForceWmi'
+} else {
+  try {
+    Add-Type -TypeDefinition $cs -Language CSharp -ErrorAction Stop
+    $sampler = New-Object HwSampler.Sampler
+  } catch {
+    $native = $false
+    $compileError = $_.Exception.Message -replace '["\r\n]', ' '
+  }
+}
+
+function Get-WmiSample {
+  $cores = [Environment]::ProcessorCount
+  $os = Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop
+  $totalKb = [double]$os.TotalVisibleMemorySize
+  $freeKb = [double]$os.FreePhysicalMemory
+
+  $cpu = 0.0
+  $osPerf = Get-CimInstance -ClassName Win32_PerfFormattedData_PerfOS_Processor -Filter "Name='_Total'" -ErrorAction SilentlyContinue
+  if ($null -ne $osPerf) { $cpu = [double]$osPerf.PercentProcessorTime }
+  if ($cpu -lt 0) { $cpu = 0 }
+  if ($cpu -gt 100) { $cpu = 100 }
+
+  $agg = @{}
+  $pidToName = @{}
+  $perf = Get-CimInstance -ClassName Win32_PerfFormattedData_PerfProc_Process -ErrorAction SilentlyContinue
+  foreach ($p in $perf) {
+    $name = [string]$p.Name
+    if ([string]::IsNullOrWhiteSpace($name)) { continue }
+    if ($name -eq '_Total' -or $name -eq 'Idle') { continue }
+    $idx = $name.IndexOf('#')
+    if ($idx -gt 0) { $name = $name.Substring(0, $idx) }
+    $procCpu = [double]$p.PercentProcessorTime / $cores
+    if ($procCpu -lt 0) { $procCpu = 0 }
+    $procMem = [double]$p.WorkingSetPrivate
+    if ($procMem -lt 0) { $procMem = 0 }
+    $entry = $agg[$name]
+    if ($null -eq $entry) {
+      $entry = @{ name = $name; cpu = 0.0; mem = 0.0; gpu = 0.0; pid = 0; best = 0.0 }
+    }
+    $entry.cpu = [double]$entry.cpu + $procCpu
+    $entry.mem = [double]$entry.mem + $procMem
+    if ($procMem -ge [double]$entry.best) {
+      $entry.best = $procMem
+      $entry.pid = [int]$p.IDProcess
+    }
+    if ([int]$p.IDProcess -gt 0) { $pidToName[[int]$p.IDProcess] = $name }
+    $agg[$name] = $entry
+  }
+
+  $pidGpu = @{}
+  $engineTotals = @{}
+  $gpuPerf = Get-CimInstance -ClassName Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine -ErrorAction SilentlyContinue
+  foreach ($g in $gpuPerf) {
+    $util = [double]$g.UtilizationPercentage
+    if ($util -le 0) { continue }
+    $gpuName = [string]$g.Name
+    if ($gpuName -match '^pid_(\d+)_') {
+      $procId = [int]$Matches[1]
+      if ($pidGpu.ContainsKey($procId)) { $pidGpu[$procId] = $pidGpu[$procId] + $util }
+      else { $pidGpu[$procId] = $util }
+    }
+    $key = $gpuName
+    $luid = $key.IndexOf('luid_')
+    if ($luid -ge 0) { $key = $key.Substring($luid) }
+    if ($engineTotals.ContainsKey($key)) { $engineTotals[$key] = $engineTotals[$key] + $util }
+    else { $engineTotals[$key] = $util }
+  }
+  foreach ($kv in $pidGpu.GetEnumerator()) {
+    $procName = $pidToName[$kv.Key]
+    if (-not $procName) { continue }
+    if ($agg.ContainsKey($procName)) {
+      $agg[$procName].gpu = [double]$agg[$procName].gpu + [double]$kv.Value
+    }
+  }
+
+  $gpuTotal = 0.0
+  foreach ($value in $engineTotals.Values) {
+    if ([double]$value -gt $gpuTotal) { $gpuTotal = [double]$value }
+  }
+  if ($gpuTotal -gt 100) { $gpuTotal = 100 }
+
+  $list = New-Object System.Collections.ArrayList
+  foreach ($entry in $agg.Values) {
+    if ($entry.cpu -gt 100) { $entry.cpu = 100 }
+    if ($entry.gpu -gt 100) { $entry.gpu = 100 }
+    if ($entry.mem -lt 0) { $entry.mem = 0 }
+    $score = [double]$entry.cpu + [double]$entry.gpu + ([double]$entry.mem / 1073741824.0) * 2.0
+    if ($score -lt 0.05 -and $entry.mem -lt 52428800) { continue }
+    [void]$list.Add([pscustomobject]@{
+      name = $entry.name
+      cpu = [Math]::Round([double]$entry.cpu, 1)
+      mem = [double]$entry.mem
+      gpu = [Math]::Round([double]$entry.gpu, 1)
+      pid = [int]$entry.pid
+      score = $score
+    })
+  }
+  $sorted = $list | Sort-Object -Property score -Descending
+  $apps = New-Object System.Collections.ArrayList
+  foreach ($item in $sorted) {
+    if ($apps.Count -ge 40) { break }
+    [void]$apps.Add([ordered]@{
+      name = $item.name
+      cpu = $item.cpu
+      mem = $item.mem
+      gpu = $item.gpu
+      pid = $item.pid
+    })
+  }
+
+  return [ordered]@{
+    t = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    cpu = [Math]::Round($cpu, 1)
+    cores = $cores
+    memTotal = $totalKb * 1024
+    memUsed = ($totalKb - $freeKb) * 1024
+    gpuFallback = [Math]::Round($gpuTotal, 1)
+    apps = $apps
+    mode = 'wmi'
+  }
+}
+
+while ($true) {
+  if ($ParentPid -gt 0) {
+    $parent = Get-Process -Id $ParentPid -ErrorAction SilentlyContinue
+    if (-not $parent) { break }
+  }
+  try {
+    if ($native) {
+      $payload = $sampler.Sample()
+      $payload['mode'] = 'pdh'
+    } else {
+      $payload = Get-WmiSample
+    }
+    $json = $payload | ConvertTo-Json -Depth 6 -Compress
+    [Console]::Out.WriteLine($json)
+    [Console]::Out.Flush()
+  } catch {
+    $msg = $_.Exception.Message -replace '["\r\n]', ' '
+    [Console]::Out.WriteLine('{"error":"sample: ' + $msg + '"}')
+    [Console]::Out.Flush()
+  }
+  Start-Sleep -Milliseconds $IntervalMs
+}

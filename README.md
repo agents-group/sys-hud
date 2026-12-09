@@ -43,7 +43,7 @@
 
 ### 下载安装（推荐）
 
-1. 到 [Releases](https://github.com/agents-group/sys-hud/releases/latest) 下载 `SysHUD-v1.0.0.zip`；
+1. 到 [Releases](https://github.com/agents-group/sys-hud/releases/latest) 下载 `SysHUD-v1.0.1.zip`；
 2. 解压后双击 `SysHUD.exe`；
 3. 或者运行压缩包里的 `install.ps1`，安装到 `%LOCALAPPDATA%\Programs\SysHUD` 并启动。
 

@@ -110,33 +110,43 @@ namespace HwSampler
             handle = h;
         }
 
-        private static Dictionary<string, double> ReadArray(IntPtr counter)
+        private struct Pair
         {
-            var dict = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+            public string Name;
+            public double Value;
+        }
+
+        private static List<Pair> ReadPairs(IntPtr counter)
+        {
+            var list = new List<Pair>();
             uint size = 0;
             uint count = 0;
             uint r = PdhGetFormattedCounterArray(counter, PDH_FMT_DOUBLE, ref size, out count, IntPtr.Zero);
-            if (r != PDH_MORE_DATA || size == 0) return dict;
+            if (r != PDH_MORE_DATA || size == 0) return list;
 
             IntPtr buffer = Marshal.AllocHGlobal((int)size);
             try
             {
                 r = PdhGetFormattedCounterArray(counter, PDH_FMT_DOUBLE, ref size, out count, buffer);
-                if (r != 0) return dict;
+                if (r != 0) return list;
                 int itemSize = Marshal.SizeOf(typeof(FmtItem));
                 for (int i = 0; i < count; i++)
                 {
                     IntPtr p = new IntPtr(buffer.ToInt64() + (long)i * itemSize);
                     FmtItem item = (FmtItem)Marshal.PtrToStructure(p, typeof(FmtItem));
                     string name = Marshal.PtrToStringUni(item.name);
-                    if (!string.IsNullOrEmpty(name)) dict[name] = item.val.value;
+                    if (string.IsNullOrEmpty(name)) continue;
+                    Pair pair;
+                    pair.Name = name;
+                    pair.Value = item.val.value;
+                    list.Add(pair);
                 }
             }
             finally
             {
                 Marshal.FreeHGlobal(buffer);
             }
-            return dict;
+            return list;
         }
 
         private static string BaseName(string instance)
@@ -172,11 +182,11 @@ namespace HwSampler
             timing["collect"] = sw.ElapsedMilliseconds;
             sw.Restart();
 
-            Dictionary<string, double> cpuAll = ReadArray(cCpuAll);
+            List<Pair> cpuAll = ReadPairs(cCpuAll);
             double cpu = 0;
-            foreach (KeyValuePair<string, double> kv in cpuAll)
+            foreach (Pair kv in cpuAll)
             {
-                if (string.Equals(kv.Key, "_Total", StringComparison.OrdinalIgnoreCase))
+                if (string.Equals(kv.Name, "_Total", StringComparison.OrdinalIgnoreCase))
                 {
                     cpu = kv.Value;
                     break;
@@ -186,10 +196,10 @@ namespace HwSampler
             if (cpu > 100) cpu = 100;
 
             var coreValues = new List<KeyValuePair<int, double>>();
-            foreach (KeyValuePair<string, double> kv in cpuAll)
+            foreach (Pair kv in cpuAll)
             {
                 int coreIndex;
-                if (int.TryParse(kv.Key, out coreIndex)) coreValues.Add(new KeyValuePair<int, double>(coreIndex, kv.Value));
+                if (int.TryParse(kv.Name, out coreIndex)) coreValues.Add(new KeyValuePair<int, double>(coreIndex, kv.Value));
             }
             coreValues.Sort(delegate (KeyValuePair<int, double> a, KeyValuePair<int, double> b) { return a.Key.CompareTo(b.Key); });
             var perCore = new ArrayList();
@@ -215,45 +225,46 @@ namespace HwSampler
             else
             {
                 double availMb = 0;
-                foreach (KeyValuePair<string, double> kv in ReadArray(cMemAvail)) { availMb = kv.Value; break; }
+                List<Pair> avail = ReadPairs(cMemAvail);
+                if (avail.Count > 0) availMb = avail[0].Value;
                 availPhys = (ulong)(availMb * 1024 * 1024);
             }
             ulong usedPhys = totalPhys >= availPhys ? totalPhys - availPhys : 0;
             timing["mem"] = sw.ElapsedMilliseconds;
             sw.Restart();
 
-            Dictionary<string, double> ids = ReadArray(cProcId);
+            List<Pair> ids = ReadPairs(cProcId);
             timing["ids"] = sw.ElapsedMilliseconds;
             sw.Restart();
-            Dictionary<string, double> cpus = ReadArray(cProcCpu);
+            List<Pair> cpus = ReadPairs(cProcCpu);
             timing["procCpu"] = sw.ElapsedMilliseconds;
             sw.Restart();
-            Dictionary<string, double> mems = ReadArray(cProcMem);
+            List<Pair> mems = ReadPairs(cProcMem);
             timing["procMem"] = sw.ElapsedMilliseconds;
             sw.Restart();
-            Dictionary<string, double> gpus = ReadArray(cGpuEngine);
+            List<Pair> gpus = ReadPairs(cGpuEngine);
             timing["gpuEngine"] = sw.ElapsedMilliseconds;
             sw.Restart();
 
             var apps = new Dictionary<string, AppAgg>(StringComparer.OrdinalIgnoreCase);
             var pidToName = new Dictionary<int, string>();
 
-            foreach (KeyValuePair<string, double> kv in ids)
+            int n = ids.Count;
+            if (cpus.Count < n) n = cpus.Count;
+            if (mems.Count < n) n = mems.Count;
+            for (int i = 0; i < n; i++)
             {
-                string inst = kv.Key;
+                string inst = ids[i].Name;
                 string baseName = BaseName(inst);
                 if (baseName.Length == 0) continue;
                 if (string.Equals(baseName, "_Total", StringComparison.OrdinalIgnoreCase)) continue;
                 if (string.Equals(baseName, "Idle", StringComparison.OrdinalIgnoreCase)) continue;
 
-                int pid = (int)kv.Value;
-                double procCpu = 0;
-                cpus.TryGetValue(inst, out procCpu);
-                procCpu = procCpu / cores;
+                int pid = (int)ids[i].Value;
+                double procCpu = cpus[i].Value / cores;
                 if (procCpu < 0) procCpu = 0;
 
-                double procMem = 0;
-                mems.TryGetValue(inst, out procMem);
+                double procMem = mems[i].Value;
                 if (procMem < 0) procMem = 0;
 
                 AppAgg agg;
@@ -275,17 +286,17 @@ namespace HwSampler
 
             var pidGpu = new Dictionary<int, double>();
             var engineTotals = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
-            foreach (KeyValuePair<string, double> kv in gpus)
+            foreach (Pair kv in gpus)
             {
                 if (kv.Value <= 0) continue;
-                int pid = ParsePid(kv.Key);
+                int pid = ParsePid(kv.Name);
                 double cur;
                 if (pid > 0)
                 {
                     pidGpu.TryGetValue(pid, out cur);
                     pidGpu[pid] = cur + kv.Value;
                 }
-                string eng = EngineKey(kv.Key);
+                string eng = EngineKey(kv.Name);
                 engineTotals.TryGetValue(eng, out cur);
                 engineTotals[eng] = cur + kv.Value;
             }

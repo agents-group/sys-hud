@@ -184,6 +184,22 @@ namespace HwSampler
             }
             if (cpu < 0) cpu = 0;
             if (cpu > 100) cpu = 100;
+
+            var coreValues = new List<KeyValuePair<int, double>>();
+            foreach (KeyValuePair<string, double> kv in cpuAll)
+            {
+                int coreIndex;
+                if (int.TryParse(kv.Key, out coreIndex)) coreValues.Add(new KeyValuePair<int, double>(coreIndex, kv.Value));
+            }
+            coreValues.Sort(delegate (KeyValuePair<int, double> a, KeyValuePair<int, double> b) { return a.Key.CompareTo(b.Key); });
+            var perCore = new ArrayList();
+            foreach (KeyValuePair<int, double> kv in coreValues)
+            {
+                double corePct = kv.Value;
+                if (corePct < 0) corePct = 0;
+                if (corePct > 100) corePct = 100;
+                perCore.Add(Math.Round(corePct, 1));
+            }
             timing["cpu"] = sw.ElapsedMilliseconds;
             sw.Restart();
 
@@ -321,6 +337,7 @@ namespace HwSampler
             result["t"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             result["cpu"] = Math.Round(cpu, 1);
             result["cores"] = cores;
+            result["perCore"] = perCore;
             result["memTotal"] = (double)totalPhys;
             result["memUsed"] = (double)usedPhys;
             result["gpuFallback"] = Math.Round(gpuFallback, 1);
@@ -348,6 +365,31 @@ if ($ForceWmi) {
   }
 }
 
+function Get-MemHardware {
+  try {
+    $modules = @(Get-CimInstance -ClassName Win32_PhysicalMemory -ErrorAction Stop)
+    if ($modules.Count -eq 0) { return $null }
+    $speed = 0
+    $type = 0
+    foreach ($m in $modules) {
+      $s = [int]$m.ConfiguredClockSpeed
+      if ($s -le 0) { $s = [int]$m.Speed }
+      if ($s -gt $speed) { $speed = $s }
+      $t = [int]$m.SMBIOSMemoryType
+      if ($t -gt $type) { $type = $t }
+    }
+    return [ordered]@{
+      count = $modules.Count
+      speed = $speed
+      type = $type
+    }
+  } catch {
+    return $null
+  }
+}
+
+$memHw = Get-MemHardware
+
 function Get-WmiSample {
   $cores = [Environment]::ProcessorCount
   $os = Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop
@@ -355,10 +397,23 @@ function Get-WmiSample {
   $freeKb = [double]$os.FreePhysicalMemory
 
   $cpu = 0.0
-  $osPerf = Get-CimInstance -ClassName Win32_PerfFormattedData_PerfOS_Processor -Filter "Name='_Total'" -ErrorAction SilentlyContinue
-  if ($null -ne $osPerf) { $cpu = [double]$osPerf.PercentProcessorTime }
-  if ($cpu -lt 0) { $cpu = 0 }
-  if ($cpu -gt 100) { $cpu = 100 }
+  $perCore = New-Object System.Collections.ArrayList
+  $coreData = @{}
+  $osPerf = Get-CimInstance -ClassName Win32_PerfFormattedData_PerfOS_Processor -ErrorAction SilentlyContinue
+  foreach ($p in $osPerf) {
+    $pName = [string]$p.Name
+    $value = [double]$p.PercentProcessorTime
+    if ($value -lt 0) { $value = 0 }
+    if ($value -gt 100) { $value = 100 }
+    if ($pName -eq '_Total') {
+      $cpu = $value
+    } elseif ($pName -match '^\d+$') {
+      $coreData[[int]$pName] = $value
+    }
+  }
+  foreach ($k in ($coreData.Keys | Sort-Object)) {
+    [void]$perCore.Add([Math]::Round([double]$coreData[$k], 1))
+  }
 
   $agg = @{}
   $pidToName = @{}
@@ -452,6 +507,7 @@ function Get-WmiSample {
     t = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
     cpu = [Math]::Round($cpu, 1)
     cores = $cores
+    perCore = $perCore
     memTotal = $totalKb * 1024
     memUsed = ($totalKb - $freeKb) * 1024
     gpuFallback = [Math]::Round($gpuTotal, 1)
@@ -472,6 +528,7 @@ while ($true) {
     } else {
       $payload = Get-WmiSample
     }
+    if ($null -ne $memHw) { $payload['memHw'] = $memHw }
     $json = $payload | ConvertTo-Json -Depth 6 -Compress
     [Console]::Out.WriteLine($json)
     [Console]::Out.Flush()

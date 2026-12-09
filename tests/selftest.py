@@ -107,6 +107,16 @@ def main() -> int:
             "system/self processes are filtered out",
         )
 
+        window.set_metrics({**metrics, "memHw": {"count": 2, "speed": 3200, "type": 26}})
+        check(window.mem_hw.get("count") == 2, "memory hardware info is kept from samples")
+        check(window._mem_side_text(1000) == "DDR4 3200 ×2", "memory detail shows type/speed/count")
+
+        window.set_metrics({**metrics, "perCore": [10.0, 75.0, 95.0]})
+        check(window.per_core == [10.0, 75.0, 95.0], "per-core load is kept from samples")
+
+        window.set_gpu_info({"name": "NVIDIA GeForce RTX 3060", "util": 20, "used_mb": 2048, "total_mb": 12288})
+        check(window._gpu_mem_text() == "可用 10.0G/12.0G", "gpu detail shows available/total vram")
+
         window.set_passthrough_active(False)
         check(not window.is_passthrough_active(), "passthrough can be turned off")
         check(window.cursor().shape() == Qt.CursorShape.SizeAllCursor, "drag cursor restored")

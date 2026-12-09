@@ -11,6 +11,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Runtime.InteropServices;
 
 namespace HwSampler
@@ -70,6 +71,7 @@ namespace HwSampler
         private readonly IntPtr cProcCpu;
         private readonly IntPtr cProcMem;
         private readonly IntPtr cGpuEngine;
+        private readonly IntPtr cDiskTime;
         private readonly int cores = Environment.ProcessorCount;
 
         private class AppAgg
@@ -96,6 +98,7 @@ namespace HwSampler
             AddCounter(@"\Process(*)\% Processor Time", out cProcCpu);
             AddCounter(@"\Process(*)\Working Set - Private", out cProcMem);
             AddCounter(@"\GPU Engine(*)\Utilization Percentage", out cGpuEngine);
+            TryAddCounter(@"\LogicalDisk(*)\% Disk Time", out cDiskTime);
 
             PdhCollectQueryData(query);
             System.Threading.Thread.Sleep(150);
@@ -108,6 +111,14 @@ namespace HwSampler
             uint r = PdhAddEnglishCounter(query, path, IntPtr.Zero, out h);
             if (r != 0) throw new Exception("PdhAddEnglishCounter " + path + " 0x" + r.ToString("X8"));
             handle = h;
+        }
+
+        private void TryAddCounter(string path, out IntPtr handle)
+        {
+            handle = IntPtr.Zero;
+            IntPtr h;
+            uint r = PdhAddEnglishCounter(query, path, IntPtr.Zero, out h);
+            if (r == 0) handle = h;
         }
 
         private struct Pair
@@ -319,6 +330,52 @@ namespace HwSampler
             }
             if (gpuFallback > 100) gpuFallback = 100;
 
+            var diskLoad = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+            if (cDiskTime != IntPtr.Zero)
+            {
+                foreach (Pair p in ReadPairs(cDiskTime))
+                {
+                    string key = p.Name.Trim();
+                    if (key.Length == 0) continue;
+                    double value = p.Value;
+                    if (value < 0) value = 0;
+                    if (value > 100) value = 100;
+                    double prev;
+                    if (diskLoad.TryGetValue(key, out prev) && prev > value) continue;
+                    diskLoad[key] = value;
+                }
+            }
+
+            var disks = new List<Hashtable>();
+            try
+            {
+                foreach (DriveInfo drive in DriveInfo.GetDrives())
+                {
+                    DriveType type = drive.DriveType;
+                    if (type != DriveType.Fixed && type != DriveType.Removable) continue;
+                    if (!drive.IsReady) continue;
+                    long total = drive.TotalSize;
+                    if (total <= 0) continue;
+                    string letter = drive.Name.TrimEnd('\\');
+                    double load = 0;
+                    double value;
+                    if (diskLoad.TryGetValue(letter, out value)) load = value;
+                    Hashtable item = new Hashtable();
+                    item["name"] = letter;
+                    item["total"] = (double)total;
+                    item["free"] = (double)drive.AvailableFreeSpace;
+                    item["load"] = Math.Round(load, 1);
+                    disks.Add(item);
+                }
+                disks.Sort(delegate (Hashtable a, Hashtable b)
+                {
+                    return string.Compare((string)a["name"], (string)b["name"], StringComparison.OrdinalIgnoreCase);
+                });
+            }
+            catch
+            {
+            }
+
             var list = new List<AppAgg>(apps.Values);
             foreach (AppAgg a in list)
             {
@@ -352,6 +409,7 @@ namespace HwSampler
             result["memTotal"] = (double)totalPhys;
             result["memUsed"] = (double)usedPhys;
             result["gpuFallback"] = Math.Round(gpuFallback, 1);
+            result["disks"] = disks;
             result["apps"] = arr;
             result["ms"] = timing;
             return result;
@@ -485,6 +543,34 @@ function Get-WmiSample {
   }
   if ($gpuTotal -gt 100) { $gpuTotal = 100 }
 
+  $disks = New-Object System.Collections.ArrayList
+  $diskLoad = @{}
+  try {
+    $dl = Get-CimInstance -ClassName Win32_PerfFormattedData_PerfDisk_LogicalDisk -ErrorAction SilentlyContinue
+    foreach ($d in $dl) {
+      $n = [string]$d.Name
+      if ([string]::IsNullOrWhiteSpace($n)) { continue }
+      $v = [double]$d.PercentDiskTime
+      if ($v -lt 0) { $v = 0 }
+      if ($v -gt 100) { $v = 100 }
+      if (-not $diskLoad.ContainsKey($n) -or $v -gt [double]$diskLoad[$n]) { $diskLoad[$n] = $v }
+    }
+    $ld = Get-CimInstance -ClassName Win32_LogicalDisk -Filter 'DriveType=3' -ErrorAction SilentlyContinue
+    foreach ($d in $ld) {
+      $name = [string]$d.DeviceID
+      $total = [double]$d.Size
+      if ($total -le 0) { continue }
+      $load = 0.0
+      if ($diskLoad.ContainsKey($name)) { $load = [double]$diskLoad[$name] }
+      [void]$disks.Add([ordered]@{
+        name = $name
+        total = $total
+        free = [double]$d.FreeSpace
+        load = [Math]::Round($load, 1)
+      })
+    }
+  } catch { }
+
   $list = New-Object System.Collections.ArrayList
   foreach ($entry in $agg.Values) {
     if ($entry.cpu -gt 100) { $entry.cpu = 100 }
@@ -522,6 +608,7 @@ function Get-WmiSample {
     memTotal = $totalKb * 1024
     memUsed = ($totalKb - $freeKb) * 1024
     gpuFallback = [Math]::Round($gpuTotal, 1)
+    disks = $disks
     apps = $apps
     mode = 'wmi'
   }

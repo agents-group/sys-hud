@@ -1,6 +1,6 @@
 # SysHUD · 桌面硬件悬浮窗
 
-> 常驻 Windows 桌面的硬件仪表盘：CPU / GPU / 内存实时占用、每核心负载细条、各指标 Top3 应用，支持鼠标穿透与托盘设置。
+> 常驻 Windows 桌面的硬件仪表盘：CPU / GPU / 内存 / 磁盘实时占用、每核心负载细条、各指标 Top3 应用，支持鼠标穿透与托盘设置。
 
 <p>
   <img alt="platform" src="https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-1f6feb?style=flat-square" />
@@ -15,7 +15,8 @@
 
 ## 功能
 
-- **三项核心指标**：CPU、GPU、内存的总量与占用百分比，进度条 + 大号百分比。
+- **四项指标**：CPU、GPU、内存的总量与占用百分比，进度条 + 大号百分比。
+- **磁盘**：每块盘一行，显示盘符、使用进度、剩余 / 总量，以及近 2 小时的负载条带（3 分钟一格，颜色沿用绿 / 橙 / 红）。
 - **每核心负载**：CPU 说明行右侧用一排细条替代线程数，一条对应一个逻辑核心。
 - **Top3 应用**：每项指标列出占用最高的三个进程，带真实图标；自动过滤 `System`、`Memory Compression`、本程序自身等伪进程。
 - **硬件信息**：CPU 型号、GPU 型号、内存类型 / 频率 / 条数，以及可用 / 总显存与可用 / 总内存。
@@ -30,12 +31,13 @@
 | CPU | 型号（如 `i7-12700`） | 每逻辑核心细条（20 线程 → 20 条） |
 | GPU | 型号（如 `RTX 3060`） | 可用 / 总显存（如 `可用 10.1G/12.0G`） |
 | 内存 | 规格（如 `DDR4 3200 ×2`） | 可用 / 总量（如 `可用 30G/63.73G`） |
+| 磁盘 | 盘符 + 使用进度 | 剩余 / 总量（如 `余 147G/477G`）+ 近 2 小时负载条带 |
 
 三档状态：
 
 - 绿色：正常余量
-- 橙色：有点吃力（CPU / GPU 70% / 75% 起）
-- 红色：接近吃满（CPU 88% / GPU 90% / 内存 92% 起）
+- 橙色：有点吃力（CPU / GPU 70% / 75% 起，磁盘 80% 起）
+- 红色：接近吃满（CPU 88% / GPU 90% / 内存 / 磁盘 92% 起）
 
 每核心细条使用更克制的配色：默认是与说明文字同色的低饱和灰蓝，≥80% 转低饱和橙色，≥95% 才转低饱和红色。
 
@@ -43,7 +45,7 @@
 
 ### 下载安装（推荐）
 
-1. 到 [Releases](https://github.com/agents-group/sys-hud/releases/latest) 下载 `SysHUD-v1.0.1.zip`；
+1. 到 [Releases](https://github.com/agents-group/sys-hud/releases/latest) 下载 `SysHUD-v1.1.0.zip`；
 2. 解压后双击 `SysHUD.exe`；
 3. 或者运行压缩包里的 `install.ps1`，安装到 `%LOCALAPPDATA%\Programs\SysHUD` 并启动。
 
@@ -103,6 +105,8 @@ i7-12700（20 线程）、1.5s 刷新，连续 60 秒实测：
 - 兜底路径：`Add-Type` 被策略或权限拦截时，自动切到 WMI 性能类（`Win32_PerfFormattedData_*`）。数值仍可用，但每进程 GPU 占用为空。
 - GPU 总量优先用 `nvidia-smi` 轮询（2.5s），失败时回退到 PDH 的 GPU Engine 汇总。
 - 内存规格来自 `Win32_PhysicalMemory`（类型 / 频率 / 条数），只在启动时读取一次。
+- 磁盘容量来自 `DriveInfo`（固定盘与已就绪的可移动盘），磁盘负载来自 `\LogicalDisk(*)\% Disk Time`，WMI 兜底时用 `Win32_PerfFormattedData_PerfDisk_LogicalDisk`。
+- 磁盘负载历史由界面进程保存，40 个桶 × 3 分钟，覆盖近 2 小时。
 
 ## 构建
 
@@ -127,7 +131,7 @@ pyinstaller --noconfirm --windowed --name SysHUD --icon resources\icon.ico --add
 python tests\selftest.py
 ```
 
-离屏验证三档阈值、悬停淡出 / 恢复、Top3 排序、系统进程过滤、每核心数据与内存规格解析。
+离屏验证三档阈值、悬停淡出 / 恢复、Top3 排序、系统进程过滤、每核心数据、内存规格解析、磁盘行数与负载入桶。
 
 ## 目录结构
 
@@ -144,4 +148,5 @@ install.ps1     安装到 %LOCALAPPDATA%\Programs\SysHUD
 
 - 每进程 GPU 占用依赖 PDH 的 `GPU Engine` 计数器；WMI 兜底模式下只显示 GPU 总占用。
 - 多显卡机器取显存最大的那块（通常是独显）。
+- 磁盘负载条带只记录程序运行期间的数据，重启后从头累积；网络盘与光驱不显示。
 - 托盘图标位于隐藏图标区时，需要先在任务栏设置里固定。

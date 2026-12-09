@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import time
 
 from PySide6.QtCore import QFileInfo, QPoint, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
@@ -43,6 +44,14 @@ CORE_BAR_GAP = 1.2
 CORE_BAR_H = 11.0
 CAPTION_RIGHT_W = 90.0
 
+DISK_TOP = 404.0
+DISK_HEAD_H = 22.0
+DISK_ROW_H = 21.0
+DISK_BOTTOM_PAD = 12.0
+DISK_MAX_ROWS = 8
+DISK_HIST_BUCKETS = 40
+DISK_BUCKET_SEC = 180.0
+
 MEMORY_TYPES = {
     20: "DDR",
     21: "DDR2",
@@ -61,6 +70,7 @@ METRIC_TAGS = {
     "cpu": QColor(110, 168, 255),
     "gpu": QColor(79, 209, 197),
     "mem": QColor(185, 140, 255),
+    "disk": QColor(226, 168, 96),
 }
 
 CORE_BAR_COLORS = {
@@ -89,6 +99,13 @@ class HudWindow(QWidget):
         self.mem_hw: dict = {}
         self.per_core: list[float] = []
         self.tops = {"cpu": [], "gpu": [], "mem": []}
+        self.disks: list[dict] = []
+
+        self._disk_hist: dict[str, dict[int, float]] = {}
+        self._disk_bucket = 0
+        self._disk_rows = 0
+        self._hud_h = HUD_H
+        self._card = CARD
 
         self._passthrough_active = False
         self._hovered = False
@@ -106,6 +123,7 @@ class HudWindow(QWidget):
         self._f_app = font(8.4)
         self._f_app_val = font(8.0)
         self._f_letter = font(7.0, QFont.Weight.DemiBold)
+        self._f_disk = font(8.2, QFont.Weight.DemiBold)
 
         self.setWindowTitle("SysHUD")
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
@@ -146,6 +164,13 @@ class HudWindow(QWidget):
             self.per_core = [clamp_pct(value) for value in per_core]
         else:
             self.per_core = []
+        disks = data.get("disks")
+        if isinstance(disks, list):
+            self.disks = [item for item in disks if isinstance(item, dict)]
+            self._track_disks()
+            self._apply_disk_layout()
+        else:
+            self.disks = []
         apps = data.get("apps") or []
         if not isinstance(apps, list):
             apps = []
@@ -330,16 +355,63 @@ class HudWindow(QWidget):
                 return text
         return candidates[-1]
 
+    # ------------------------------------------------------------------ disks
+    def _track_disks(self) -> None:
+        bucket = int(time.monotonic() // DISK_BUCKET_SEC)
+        self._disk_bucket = bucket
+        alive = set()
+        for disk in self.disks:
+            name = str(disk.get("name") or "")
+            if not name:
+                continue
+            alive.add(name)
+            load = clamp_pct(disk.get("load"))
+            hist = self._disk_hist.setdefault(name, {})
+            prev = hist.get(bucket)
+            if prev is None or load > prev:
+                hist[bucket] = load
+        oldest = bucket - DISK_HIST_BUCKETS + 1
+        for name in list(self._disk_hist):
+            hist = self._disk_hist[name]
+            if name not in alive:
+                del self._disk_hist[name]
+                continue
+            for key in [k for k in hist if k < oldest]:
+                del hist[key]
+
+    def _apply_disk_layout(self) -> None:
+        rows = min(len(self.disks), DISK_MAX_ROWS)
+        height = HUD_H
+        if rows > 0:
+            height = int(DISK_TOP + DISK_HEAD_H + rows * DISK_ROW_H + DISK_BOTTOM_PAD + 8)
+        if rows == self._disk_rows and height == self._hud_h:
+            return
+        self._disk_rows = rows
+        self._hud_h = height
+        self._card = QRectF(8, 8, HUD_W - 16, height - 16)
+        self.setFixedSize(HUD_W, height)
+        self._keep_on_screen()
+
+    def _keep_on_screen(self) -> None:
+        screen = self.screen()
+        if screen is None:
+            return
+        area = screen.availableGeometry()
+        overflow = self.y() + self._hud_h - area.bottom()
+        if overflow > 0:
+            self.move(self.x(), max(area.top(), self.y() - overflow))
+
     # ------------------------------------------------------------------ painting
     def paintEvent(self, _event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
 
-        draw_card(painter, CARD, 16.0)
+        draw_card(painter, self._card, 16.0)
         self._paint_cpu(painter)
         self._paint_gpu(painter)
         self._paint_mem(painter)
+        self._paint_disks(painter)
         painter.end()
 
     def _paint_section_header(self, painter: QPainter, index: int, kind: str, pct: float | None) -> None:
@@ -586,6 +658,99 @@ class HudWindow(QWidget):
         self._paint_captions(painter, 2, side, right)
         self._paint_rows(painter, 2, "mem")
 
+    def _paint_disks(self, painter: QPainter) -> None:
+        if self._disk_rows <= 0 or not self.disks:
+            return
+        top = DISK_TOP
+        painter.setPen(QColor(255, 255, 255, 12))
+        painter.drawLine(int(LEFT), int(top - 8), int(RIGHT), int(top - 8))
+
+        draw_tag(painter, QRectF(LEFT - 6, top + 7, 0, 0).center(), METRIC_TAGS["disk"], 2.0)
+        painter.setFont(self._f_label)
+        painter.setPen(QColor(141, 153, 173))
+        painter.drawText(
+            QRectF(LEFT + 4, top - 3, 60, 22),
+            int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+            "磁盘",
+        )
+
+        peak = 0.0
+        for disk in self.disks:
+            peak = max(peak, clamp_pct(disk.get("load")))
+        painter.setFont(self._f_caption)
+        painter.setPen(QColor(124, 135, 155))
+        painter.drawText(
+            QRectF(RIGHT - 90, top - 3, 90, 22),
+            int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter),
+            f"负载 {peak:.0f}%",
+        )
+
+        for i, disk in enumerate(self.disks[: self._disk_rows]):
+            self._paint_disk_row(painter, disk, top + DISK_HEAD_H + i * DISK_ROW_H)
+
+    def _paint_disk_row(self, painter: QPainter, disk: dict, y: float) -> None:
+        name = str(disk.get("name") or "--")
+        total = _num(disk.get("total"))
+        free = _num(disk.get("free"))
+        pct = 0.0
+        if total > 0:
+            pct = max(0.0, min(100.0, (total - free) / total * 100.0))
+
+        painter.setFont(self._f_disk)
+        painter.setPen(QColor(198, 208, 223))
+        painter.drawText(
+            QRectF(LEFT, y, 20, DISK_ROW_H),
+            int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+            name,
+        )
+
+        bar = QRectF(LEFT + 21, y + 8, 34, 4)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(255, 255, 255, 20))
+        painter.drawRoundedRect(bar, 2.0, 2.0)
+        if pct > 0:
+            colors = STATE_COLORS[state_for("disk", pct)]
+            fill = QRectF(bar.left(), bar.top(), max(1.5, bar.width() * pct / 100.0), bar.height())
+            grad = QLinearGradient(fill.topLeft(), fill.topRight())
+            grad.setColorAt(0.0, colors["c1"])
+            grad.setColorAt(1.0, colors["c2"])
+            painter.setBrush(QBrush(grad))
+            painter.drawRoundedRect(fill, 2.0, 2.0)
+
+        painter.setFont(self._f_caption)
+        painter.setPen(QColor(126, 138, 160))
+        painter.drawText(
+            QRectF(LEFT + 58, y, 72, DISK_ROW_H),
+            int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+            f"余 {_disk_pair_text(free, total)}",
+        )
+
+        self._paint_disk_spark(painter, name, QRectF(RIGHT - 49, y + 4.5, 49, 11.0))
+
+    def _paint_disk_spark(self, painter: QPainter, name: str, rect: QRectF) -> None:
+        hist = self._disk_hist.get(name) or {}
+        pitch = rect.width() / DISK_HIST_BUCKETS
+        bar_w = max(0.6, pitch - 0.45)
+        painter.setPen(Qt.PenStyle.NoPen)
+        for i in range(DISK_HIST_BUCKETS):
+            key = self._disk_bucket - (DISK_HIST_BUCKETS - 1 - i)
+            value = hist.get(key)
+            x = rect.left() + i * pitch
+            if value is None:
+                painter.setBrush(QColor(255, 255, 255, 18))
+                painter.drawRoundedRect(QRectF(x, rect.bottom() - 1.0, bar_w, 1.0), 0.5, 0.5)
+                continue
+            if value >= CORE_BAR_DANGER:
+                tone = "red"
+            elif value >= CORE_BAR_WARN:
+                tone = "amber"
+            else:
+                tone = "green"
+            color = CORE_BAR_COLORS[tone]
+            height = 2.5 + (clamp_pct(value) / 100.0) * (rect.height() - 2.5)
+            painter.setBrush(QColor(color.red(), color.green(), color.blue(), 220))
+            painter.drawRoundedRect(QRectF(x, rect.bottom() - height, bar_w, height), 0.8, 0.8)
+
     def _pct_for(self, kind: str) -> float | None:
         if not self.metrics:
             return None
@@ -672,3 +837,13 @@ def _num(value) -> float:
         return float(value)
     except (TypeError, ValueError):
         return 0.0
+
+
+def _disk_pair_text(free, total) -> str:
+    free_gb = _num(free) / (1024 ** 3)
+    total_gb = _num(total) / (1024 ** 3)
+    if total_gb <= 0:
+        return "--"
+    if total_gb >= 950:
+        return f"{free_gb:.0f}G/{total_gb / 1024:.1f}T"
+    return f"{free_gb:.0f}G/{total_gb:.0f}G"

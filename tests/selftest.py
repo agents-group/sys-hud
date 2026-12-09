@@ -114,6 +114,26 @@ def main() -> int:
         window.set_metrics({**metrics, "perCore": [10.0, 75.0, 95.0]})
         check(window.per_core == [10.0, 75.0, 95.0], "per-core load is kept from samples")
 
+        gib = 1024 ** 3
+        disk_metrics = {
+            **metrics,
+            "disks": [
+                {"name": "C:", "total": 500 * gib, "free": 200 * gib, "load": 30.0},
+                {"name": "D:", "total": 1000 * gib, "free": 100 * gib, "load": 96.0},
+            ],
+        }
+        window.set_metrics(disk_metrics)
+        check(window._disk_rows == 2, "disk rows follow volume count")
+        check(window.height() > hud_module.HUD_H, "hud grows for the disk section")
+        bucket = window._disk_bucket
+        check(window._disk_hist["D:"].get(bucket) == 96.0, "disk load lands in the current bucket")
+        check(hud_module._disk_pair_text(200 * gib, 500 * gib) == "200G/500G", "disk text shows free/total")
+
+        window.set_metrics({**disk_metrics, "disks": disk_metrics["disks"][:1]})
+        check(window._disk_rows == 1, "disk rows shrink when a volume disappears")
+        window.set_metrics({**metrics, "disks": []})
+        check(window.height() == hud_module.HUD_H, "hud returns to base height without disks")
+
         window.set_gpu_info({"name": "NVIDIA GeForce RTX 3060", "util": 20, "used_mb": 2048, "total_mb": 12288})
         check(window._gpu_mem_text() == "可用 10.0G/12.0G", "gpu detail shows available/total vram")
 

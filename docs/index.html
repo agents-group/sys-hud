@@ -194,7 +194,9 @@
     }
 
     .hero-shot img {
-      width: min(100%, 330px);
+      width: auto;
+      max-width: min(100%, 330px);
+      max-height: 82vh;
       border-radius: 26px;
       box-shadow: 0 30px 80px rgba(0, 0, 0, 0.55);
     }
@@ -242,6 +244,7 @@
     .dot.cpu { background: var(--cpu); box-shadow: 0 0 10px rgba(110, 168, 255, 0.6); }
     .dot.gpu { background: var(--gpu); box-shadow: 0 0 10px rgba(79, 209, 197, 0.6); }
     .dot.mem { background: var(--mem); box-shadow: 0 0 10px rgba(185, 140, 255, 0.6); }
+    .dot.disk { background: #e2a860; box-shadow: 0 0 10px rgba(226, 168, 96, 0.6); }
 
     .card p { margin: 0; color: var(--muted); font-size: 14px; }
 
@@ -386,7 +389,7 @@
           <div class="kicker">Windows 10 / 11</div>
           <h1>桌面上的一眼<br /><span>硬件仪表盘</span></h1>
           <p class="lede">
-            CPU、GPU、内存的实时占用，每核心负载条，以及各自占用最高的三个应用。
+            CPU、GPU、内存、磁盘的实时占用，每核心负载条，以及各自占用最高的三个应用。
             常驻桌面、可拖拽、可鼠标穿透，需要时从托盘打开设置。
           </p>
           <div class="cta">
@@ -394,7 +397,7 @@
             <a class="btn btn-ghost" href="https://github.com/agents-group/sys-hud">查看源码</a>
           </div>
           <div class="chips">
-            <span class="chip">221 × 412 紧凑卡片</span>
+            <span class="chip">221 宽 · 高度自适应</span>
             <span class="chip">单核约 2.4% 开销</span>
             <span class="chip">绿色 / 橙色 / 红色三档</span>
             <span class="chip">托盘图标入口</span>
@@ -424,16 +427,16 @@
             <p>可用 / 总量之外，还显示内存类型、频率与条数（DDR4 3200 ×2），换机或排查时不用再开别的工具。</p>
           </div>
           <div class="card">
+            <h3><span class="dot disk"></span>磁盘与 2 小时负载</h3>
+            <p>每块盘一行：盘符、使用进度、剩余 / 总量，右侧是近 2 小时的负载条带。3 分钟一格，颜色沿用绿 / 橙 / 红，卡顿是哪个盘在拖一眼可辨。</p>
+          </div>
+          <div class="card">
             <h3><span class="dot cpu"></span>Top3 应用</h3>
             <p>每个指标列出占用最高的三个进程，带真实图标，并过滤 System、Memory Compression、本程序自身等伪进程。</p>
           </div>
           <div class="card">
-            <h3><span class="dot gpu"></span>鼠标穿透</h3>
-            <p>穿透模式下点击直接落到后面的窗口；鼠标移到卡片上时整体淡到 16%，移开恢复，不挡视线也不误触。</p>
-          </div>
-          <div class="card">
-            <h3><span class="dot mem"></span>拖拽与记忆</h3>
-            <p>拖动即移动并自动记住位置；右键有设置、穿透、隐藏、退出，托盘单击直接打开设置面板。</p>
+            <h3><span class="dot gpu"></span>穿透与拖拽</h3>
+            <p>穿透模式下点击直接落到后面的窗口，鼠标悬停时整体淡到 16%；拖动即移动并记住位置，托盘单击打开设置面板。</p>
           </div>
         </div>
       </section>
@@ -443,7 +446,7 @@
           <div>
             <div class="section-head">
               <h2>三档状态，一眼判断</h2>
-              <p>进度条与百分比共用同一套阈值，颜色只表达状态，不抢信息。</p>
+              <p>进度条、百分比与磁盘负载条带共用同一套阈值，颜色只表达状态，不抢信息。</p>
             </div>
             <div class="states">
               <div class="state">
@@ -469,9 +472,11 @@
               主程序启动一个隐藏的 PowerShell 采样进程，通过 PDH 的
               <code class="inline">\Processor(*)\% Processor Time</code>、
               <code class="inline">\Process(*)\Working Set - Private</code>、
-              <code class="inline">\GPU Engine(*)\Utilization Percentage</code>
+              <code class="inline">\GPU Engine(*)\Utilization Percentage</code>、
+              <code class="inline">\LogicalDisk(*)\% Disk Time</code>
               读取数据；<code class="inline">Add-Type</code> 被策略拦截时自动回退到 WMI 性能类。
-              GPU 总量优先用 <code class="inline">nvidia-smi</code>，失败时回退到 PDH 汇总。
+              GPU 总量优先用 <code class="inline">nvidia-smi</code>，失败时回退到 PDH 汇总；
+              磁盘容量走 <code class="inline">DriveInfo</code>，历史负载在界面进程里按 3 分钟一桶累积 40 桶。
             </p>
           </div>
         </div>
@@ -494,6 +499,7 @@
         </table>
         <p style="color:var(--dim);font-size:13px;margin:14px 2px 0">
           每核心数据与 CPU 总占用来自同一个计数器数组，单次采样约 20–30ms；细条每 1.5 秒才重绘一次。
+          磁盘每轮只多读一个 LogicalDisk 计数器数组和一次 DriveInfo，开销在噪声范围内。
         </p>
       </section>
 
@@ -504,7 +510,7 @@
               <h2>安装</h2>
               <p>免安装，解压即用；建议放到用户目录，托盘图标更稳。</p>
             </div>
-            <pre><code># 1. 从 Releases 下载 SysHUD-v1.0.1.zip 并解压
+            <pre><code># 1. 从 Releases 下载 SysHUD-v1.1.0.zip 并解压
 # 2. 双击目录里的 SysHUD.exe
 #    或运行安装脚本：
 .\install.ps1</code></pre>

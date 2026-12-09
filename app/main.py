@@ -23,7 +23,7 @@ from .winapi import (
     set_autostart,
 )
 
-VERSION = "1.0.1"
+VERSION = "1.1.0"
 EVENT_NAME = "Local\\SysHUD-Show-7B3C"
 
 

@@ -1399,7 +1399,7 @@ fn draw_chart(
     if response.dragged_by(PointerButton::Primary) {
         let delta = response.drag_delta().x;
         if delta.abs() > 0.01 && visible + 0.01 < data_len {
-            view.offset = (view.offset - delta / chart.width() * visible).clamp(0.0, max_offset);
+            view.offset = (view.offset + delta / chart.width() * visible).clamp(0.0, max_offset);
             start = (data_last as f32 + 1.0 - visible - view.offset).clamp(
                 data_first as f32,
                 (data_last as f32 + 1.0 - visible).max(data_first as f32),
@@ -1409,7 +1409,7 @@ fn draw_chart(
         ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
     }
     if response.hovered() {
-        let scroll = ui.ctx().input(|input| input.smooth_scroll_delta.y);
+        let scroll = ui.ctx().input(|input| input.raw_scroll_delta.y);
         if scroll.abs() > 0.01 && data_len > 1.0 {
             let old_zoom = view.zoom;
             let new_zoom = (old_zoom * (scroll * 0.0035).exp()).clamp(1.0, CHART_MAX_ZOOM);

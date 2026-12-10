@@ -2,7 +2,7 @@ use crate::config::Config;
 use crate::sysinfo::wide;
 use crossbeam_channel::Sender;
 use eframe::egui;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::fs::File;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::{mpsc, Arc, OnceLock};
@@ -20,16 +20,18 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyMenu,
-    DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW, LoadIconW, LoadImageW,
+    DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW, KillTimer, LoadIconW, LoadImageW,
     PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SetForegroundWindow,
-    ShowWindow, TrackPopupMenu, TranslateMessage, HICON, IDI_APPLICATION, IMAGE_ICON,
+    SetTimer, ShowWindow, TrackPopupMenu, TranslateMessage, HICON, IDI_APPLICATION, IMAGE_ICON,
     LR_LOADFROMFILE, MF_CHECKED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG, SW_SHOWNOACTIVATE,
     TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP, WM_CLOSE, WM_DESTROY, WM_LBUTTONDBLCLK, WM_LBUTTONUP,
-    WM_NULL, WM_RBUTTONUP, WNDCLASSW, WS_EX_TOOLWINDOW, WS_OVERLAPPED,
+    WM_NULL, WM_RBUTTONUP, WM_TIMER, WNDCLASSW, WS_EX_TOOLWINDOW, WS_OVERLAPPED,
 };
 
 const TRAY_CALLBACK: u32 = WM_APP + 1;
 const TRAY_UID: u32 = 1;
+const SINGLE_CLICK_TIMER: usize = 1;
+const SINGLE_CLICK_DELAY_MS: u32 = 230;
 const ID_OPEN: u32 = 1001;
 const ID_HUD: u32 = 1002;
 const ID_PASSTHROUGH: u32 = 1003;
@@ -58,6 +60,7 @@ pub struct TrayState {
 
 thread_local! {
     static SHARED: RefCell<Option<Arc<TrayShared>>> = const { RefCell::new(None) };
+    static SUPPRESS_CLICK_UP: Cell<bool> = const { Cell::new(false) };
 }
 
 impl TrayState {
@@ -250,10 +253,40 @@ unsafe extern "system" fn wndproc(
             if let Some(shared) = shared {
                 let event = (lparam.0 & 0xFFFF) as u32;
                 match event {
-                    WM_LBUTTONUP => send_event(&shared, TrayEvent::Click),
-                    WM_LBUTTONDBLCLK => send_event(&shared, TrayEvent::DoubleClick),
-                    WM_RBUTTONUP => show_menu(hwnd, &shared),
+                    WM_LBUTTONUP => {
+                        let suppressed = SUPPRESS_CLICK_UP.with(|flag| flag.replace(false));
+                        if !suppressed {
+                            let timer = SetTimer(
+                                hwnd,
+                                SINGLE_CLICK_TIMER,
+                                SINGLE_CLICK_DELAY_MS,
+                                None,
+                            );
+                            if timer == 0 {
+                                send_event(&shared, TrayEvent::Click);
+                            }
+                        }
+                    }
+                    WM_LBUTTONDBLCLK => {
+                        let _ = KillTimer(hwnd, SINGLE_CLICK_TIMER);
+                        SUPPRESS_CLICK_UP.with(|flag| flag.set(true));
+                        send_event(&shared, TrayEvent::DoubleClick);
+                    }
+                    WM_RBUTTONUP => {
+                        let _ = KillTimer(hwnd, SINGLE_CLICK_TIMER);
+                        show_menu(hwnd, &shared);
+                    }
                     _ => {}
+                }
+            }
+            LRESULT(0)
+        }
+        WM_TIMER => {
+            if wparam.0 == SINGLE_CLICK_TIMER {
+                let _ = KillTimer(hwnd, SINGLE_CLICK_TIMER);
+                let shared = SHARED.with(|slot| slot.borrow().clone());
+                if let Some(shared) = shared {
+                    send_event(&shared, TrayEvent::Click);
                 }
             }
             LRESULT(0)
@@ -263,6 +296,7 @@ unsafe extern "system" fn wndproc(
             LRESULT(0)
         }
         WM_DESTROY => {
+            let _ = KillTimer(hwnd, SINGLE_CLICK_TIMER);
             PostQuitMessage(0);
             LRESULT(0)
         }

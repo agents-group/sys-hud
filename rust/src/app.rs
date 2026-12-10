@@ -72,8 +72,6 @@ pub struct App {
     tray_attempted: bool,
     events: Receiver<TrayEvent>,
     events_tx: Sender<TrayEvent>,
-    pending_click: Option<Instant>,
-    click_suppress: Option<Instant>,
     pos_dirty: Option<Instant>,
     panel_open: bool,
     panel_anim: Option<PanelAnim>,
@@ -147,8 +145,6 @@ impl App {
             tray_attempted: false,
             events: rx,
             events_tx: tx,
-            pending_click: None,
-            click_suppress: None,
             pos_dirty: None,
             panel_open: false,
             panel_anim: None,
@@ -234,26 +230,11 @@ impl App {
                     "quit" => self.quit(ctx),
                     _ => {}
                 },
-                TrayEvent::Click => {
-                    let suppressed = self
-                        .click_suppress
-                        .map_or(false, |until| Instant::now() < until);
-                    if !suppressed {
-                        self.pending_click = Some(Instant::now());
-                    }
-                }
+                TrayEvent::Click => self.open_panel(ctx),
                 TrayEvent::DoubleClick => {
-                    self.pending_click = None;
-                    self.click_suppress = Some(Instant::now() + Duration::from_millis(350));
                     self.cfg.show_hud = !self.cfg.show_hud;
                     self.apply_config(ctx);
                 }
-            }
-        }
-        if let Some(started) = self.pending_click {
-            if started.elapsed() >= Duration::from_millis(230) {
-                self.pending_click = None;
-                self.open_panel(ctx);
             }
         }
         if SHOW_REQUEST.swap(false, Ordering::Relaxed) {

@@ -25,6 +25,8 @@ const DISK_ROW_PITCH: f32 = 18.0;
 const DISK_CHART_TOP: f32 = 92.0;
 const DISK_CHART_H: f32 = 82.0;
 const GROUP_GAP: f32 = 9.0;
+const CARD_INSET: f32 = 8.0;
+const CARD_RADIUS: f32 = 16.0;
 
 const F_TITLE: f32 = 11.5;
 const F_VALUE: f32 = 25.3;
@@ -201,35 +203,41 @@ fn dashed_h(painter: &Painter, left: f32, right: f32, y: f32, color: Color32) {
 }
 
 fn draw_background(painter: &Painter, screen: Rect) {
-    // The glow viewport does not expose the desktop through transparent pixels
-    // on Windows, so an inset card leaves a sharp black seam. Keep the panel
-    // edge-to-edge and finish it with a flat, translucent hairline instead.
+    let card = screen.shrink(CARD_INSET);
+    for index in (1..=8).rev() {
+        let halo = card.expand(index as f32 * 0.9);
+        let alpha = (4.0 + 10.0 * (1.0 - index as f32 / 8.0)).round() as u8;
+        painter.rect_filled(
+            halo,
+            egui::CornerRadius::same((CARD_RADIUS + index as f32 * 0.4) as u8),
+            Color32::from_rgba_unmultiplied(0, 0, 0, alpha),
+        );
+    }
     hud::gradient_rrect(
         painter,
-        screen,
-        0.0,
+        card,
+        CARD_RADIUS,
         rgba(24, 29, 39, 248),
         rgba(12, 15, 21, 252),
         false,
     );
-    let clipped = painter.with_clip_rect(screen);
+    let clipped = painter.with_clip_rect(card);
     hud::radial_glow(
         &clipped,
-        Pos2::new(screen.right() - 40.0, screen.top() + 16.0),
+        Pos2::new(card.right() - 40.0, card.top() + 16.0),
         240.0,
         rgba(96, 128, 255, 34),
     );
-    let edge = screen;
     painter.rect_stroke(
-        edge,
-        egui::CornerRadius::ZERO,
+        card,
+        egui::CornerRadius::same(CARD_RADIUS as u8),
         Stroke::new(1.0, rgba(176, 194, 226, 68)),
         egui::StrokeKind::Inside,
     );
-    let inner = screen.shrink(3.0);
+    let inner = card.shrink(3.0);
     painter.rect_stroke(
         inner,
-        egui::CornerRadius::ZERO,
+        egui::CornerRadius::same((CARD_RADIUS - 3.0) as u8),
         Stroke::new(1.0, rgba(255, 255, 255, 12)),
         egui::StrokeKind::Inside,
     );

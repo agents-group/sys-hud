@@ -170,45 +170,36 @@ fn dashed_h(painter: &Painter, left: f32, right: f32, y: f32, color: Color32) {
 }
 
 fn draw_background(painter: &Painter, screen: Rect) {
-    let card = screen.shrink(8.0);
-    for index in (1..=12).rev() {
-        let t = 1.0 - index as f32 / 12.0;
-        let alpha = (4.0 + 16.0 * t.powf(1.4)).round() as u8;
-        let halo = Rect::from_min_max(
-            Pos2::new(
-                card.left() - index as f32 * 0.9,
-                card.top() - index as f32 * 0.6 + 3.0,
-            ),
-            Pos2::new(
-                card.right() + index as f32 * 0.9,
-                card.bottom() + index as f32 * 0.6 + 3.0,
-            ),
-        );
-        painter.rect_filled(
-            halo,
-            egui::CornerRadius::same((16.0 + index as f32 * 0.55) as u8),
-            rgba(0, 0, 0, alpha),
-        );
-    }
+    // The glow viewport does not expose the desktop through transparent pixels
+    // on Windows, so an inset card leaves a sharp black seam. Keep the panel
+    // edge-to-edge and finish it with a flat, translucent hairline instead.
     hud::gradient_rrect(
         painter,
-        card,
-        16.0,
+        screen,
+        0.0,
         rgba(24, 29, 39, 248),
         rgba(12, 15, 21, 252),
         false,
     );
-    let clipped = painter.with_clip_rect(card);
+    let clipped = painter.with_clip_rect(screen);
     hud::radial_glow(
         &clipped,
-        Pos2::new(card.right() - 40.0, card.top() + 16.0),
+        Pos2::new(screen.right() - 40.0, screen.top() + 16.0),
         240.0,
         rgba(96, 128, 255, 34),
     );
+    let edge = screen;
     painter.rect_stroke(
-        card,
-        egui::CornerRadius::same(16),
-        Stroke::new(1.0, rgba(255, 255, 255, 20)),
+        edge,
+        egui::CornerRadius::ZERO,
+        Stroke::new(1.0, rgba(176, 194, 226, 68)),
+        egui::StrokeKind::Inside,
+    );
+    let inner = screen.shrink(3.0);
+    painter.rect_stroke(
+        inner,
+        egui::CornerRadius::ZERO,
+        Stroke::new(1.0, rgba(255, 255, 255, 12)),
         egui::StrokeKind::Inside,
     );
 }

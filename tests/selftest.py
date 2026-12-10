@@ -332,7 +332,7 @@ def main() -> int:
 
     check(main.dash.width() > 600, "dashboard is the wide side of the split layout")
 
-    animated = MainWindow(config, "1.4.0", "i7-12700")
+    animated = MainWindow(config, "1.4.1", "i7-12700")
     target = QRect(animated.geometry())
     start = QRect(10, 20, 221, 500)
     animated.animate_open(start)

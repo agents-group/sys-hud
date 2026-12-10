@@ -135,6 +135,7 @@ class Dashboard(QWidget):
 
         self._f_title = font(8.6, QFont.Weight.DemiBold)
         self._f_value = font(19.0, QFont.Weight.DemiBold)
+        self._f_unit = font(8.4)
         self._f_caption = font(7.6)
         self._f_rank = font(7.4, QFont.Weight.Bold)
         self._f_app = font(8.2)
@@ -270,21 +271,25 @@ class Dashboard(QWidget):
 
         text = "--" if pct is None else f"{pct:.0f}"
         fm = QFontMetrics(self._f_value)
-        text_w = fm.horizontalAdvance(text) + 14
+        unit_fm = QFontMetrics(self._f_unit)
+        unit_w = unit_fm.horizontalAdvance("%")
+        text_w = fm.horizontalAdvance(text)
+        pct_left = rect.right() - pad - unit_w - text_w - 3
         painter.setFont(self._f_value)
         painter.setPen(tone)
         painter.drawText(
-            QRectF(rect.right() - pad - text_w, rect.top() + 2, text_w, 28),
+            QRectF(pct_left, rect.top() + 2, text_w + 2, 28),
             int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter),
             text,
         )
-        painter.setFont(self._f_caption)
-        painter.setPen(QColor(124, 135, 155))
-        painter.drawText(
-            QRectF(rect.right() - pad - 12, rect.top() + 12, 12, 14),
-            int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter),
-            "%",
-        )
+        if pct is not None:
+            painter.setFont(self._f_unit)
+            painter.setPen(QColor(124, 135, 155))
+            painter.drawText(
+                QRectF(rect.right() - pad - unit_w, rect.top() + 9, unit_w, 14),
+                int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter),
+                "%",
+            )
 
         bar = QRectF(rect.left() + pad, rect.top() + 42, width - pad * 2, 4)
         painter.setPen(Qt.PenStyle.NoPen)

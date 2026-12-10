@@ -10,17 +10,20 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: dtolnay/rust-toolchain@stable
         with:
-          python-version: '3.13'
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt pyinstaller
+          targets: x86_64-pc-windows-msvc
       - name: Build SysHUD
+        run: cargo build --release --manifest-path rust/Cargo.toml
+      - name: Package
         shell: pwsh
-        run: ./build.ps1
+        run: |
+          New-Item -ItemType Directory -Force -Path out | Out-Null
+          Copy-Item rust/target/release/syshud.exe out/
+          Copy-Item install.ps1 out/
+          Copy-Item README.md out/
+          Compress-Archive -Path out/* -DestinationPath "SysHUD-${{ github.ref_name }}.zip"
       - uses: actions/upload-artifact@v4
         with:
           name: SysHUD
-          path: dist/SysHUD/SysHUD.exe
+          path: SysHUD-*.zip

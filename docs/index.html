@@ -459,7 +459,7 @@
           </div>
           <div class="card">
             <h3><span class="dot gpu"></span>穿透与拖拽</h3>
-            <p>穿透模式下点击直接落到后面的窗口，鼠标悬停时整体淡到 16%；拖动即移动并记住位置。开启穿透后设置里会出现「调整位置」，点一下临时恢复拖动，挪好后点「完成调整」继续穿透。</p>
+            <p>穿透模式下点击直接落到后面的窗口，鼠标悬停时整体淡到 16%；关闭穿透后拖动即移动并记住位置。要改设置时点一下托盘图标打开监控中心。</p>
           </div>
         </div>
       </section>
@@ -516,14 +516,15 @@
               <p>不装驱动、不读第三方服务，走 Windows 自带的性能计数器。</p>
             </div>
             <p style="color:var(--muted);font-size:14px;margin-top:0">
-              主程序启动一个隐藏的 PowerShell 采样进程，通过 PDH 的
+              单个原生进程，直接调用 PDH 性能计数器
               <code class="inline">\Processor(*)\% Processor Time</code>、
               <code class="inline">\Process(*)\Working Set - Private</code>、
               <code class="inline">\Process(*)\IO Data Bytes/sec</code>、
               <code class="inline">\GPU Engine(*)\Utilization Percentage</code>、
-              <code class="inline">\LogicalDisk(*)\% Disk Time</code>
-              读取数据；<code class="inline">Add-Type</code> 被策略拦截时自动回退到 WMI 性能类。
-              GPU 总量优先用 <code class="inline">nvidia-smi</code>，失败时回退到 PDH 汇总；
+              <code class="inline">\LogicalDisk(*)\% Disk Time</code>；
+              进程枚举走 <code class="inline">NtQuerySystemInformation</code>，
+              不再启动 PowerShell 采样进程或 WMI 中转。
+              GPU 显存优先直连 <code class="inline">nvml.dll</code>，失败时回退到 PDH 汇总；
               磁盘容量走 <code class="inline">DriveInfo</code>。悬浮窗的条带按 3 分钟一桶累积 40 桶，
               监控中心按 30 分钟一桶累积 336 桶并写入 <code class="inline">disk_history.json</code>。
             </p>
@@ -541,13 +542,11 @@
             <tr><th>进程</th><th>CPU（单核）</th><th>CPU（全机）</th><th>私有内存</th></tr>
           </thead>
           <tbody>
-            <tr><td>悬浮窗 SysHUD.exe</td><td><strong>0.96%</strong></td><td>0.05%</td><td>129 MB</td></tr>
-            <tr><td>采样 sampler.ps1</td><td><strong>1.46%</strong></td><td>0.07%</td><td>80 MB</td></tr>
-            <tr><td>合计</td><td><strong>2.42%</strong></td><td>0.12%</td><td>约 210 MB</td></tr>
+            <tr><td>SysHUD.exe（单进程）</td><td><strong>约 2.1%</strong></td><td>约 0.11%</td><td>约 161 MB</td></tr>
           </tbody>
         </table>
         <p style="color:var(--dim);font-size:13px;margin:14px 2px 0">
-          每核心数据与 CPU 总占用来自同一个计数器数组，单次采样约 20–30ms；细条每 1.5 秒才重绘一次。
+          单次采样约 3–15ms，在独立采样线程完成，不阻塞界面绘制；细条每 1.5 秒才重绘一次。
           磁盘每轮只多读一个 LogicalDisk 计数器数组和一次 DriveInfo，开销在噪声范围内。
         </p>
       </section>
@@ -559,8 +558,8 @@
               <h2>安装</h2>
               <p>免安装，解压即用；建议放到用户目录，托盘图标更稳。</p>
             </div>
-            <pre><code># 1. 从 Releases 下载 SysHUD-v1.4.1.zip 并解压
-# 2. 双击目录里的 SysHUD.exe
+            <pre><code># 1. 从 Releases 下载 SysHUD-v2.0.0.zip 并解压
+# 2. 双击目录里的 syshud.exe
 #    或运行安装脚本：
 .\install.ps1</code></pre>
             <p style="color:var(--muted);font-size:14px">
@@ -594,7 +593,7 @@
           </details>
           <details>
             <summary>需要管理员权限吗？</summary>
-            <p>不需要。程序只读性能计数器与自身配置，配置写在 <code class="inline">%APPDATA%\SysHUD</code>。</p>
+            <p>不需要。程序只读性能计数器与自身配置，配置写在 <code class="inline">%APPDATA%\SysHUD-Rust</code>。</p>
           </details>
           <details>
             <summary>支持哪些系统？</summary>
@@ -602,7 +601,7 @@
           </details>
           <details>
             <summary>会不会影响游戏帧数？</summary>
-            <p>悬浮窗实测合计约 2.7% 单核、约 0.13% 全机占用，每 1.5 秒采样一次。v1.4 新增的进程读写与磁盘读写/队列计数器共用同一次 PDH 查询，单次采样只多约 4ms（约 +0.27% 单核）。监控中心只在打开时绘制，磁盘历史每 2 分钟才落盘一次；若在意极限帧率，可在设置里把刷新间隔调到 3 秒。</p>
+            <p>悬浮窗空闲实测约 2.1–2.3% 单核、约 0.11% 全机占用，每 1.5 秒采样一次；采样在独立线程完成，单次 3–15ms。监控中心只在打开时绘制，磁盘历史最多每 2 分钟落盘一次；若在意极限帧率，可在设置里把刷新间隔调到 3 秒。</p>
           </details>
           <details>
             <summary>磁盘高负载归因准确吗？</summary>

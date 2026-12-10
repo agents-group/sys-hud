@@ -1,11 +1,10 @@
 # SysHUD · 桌面硬件悬浮窗
 
-> 常驻 Windows 桌面的硬件仪表盘：CPU / GPU / 内存 / 磁盘实时占用、每核心负载细条、各指标 Top3 应用，外加一个带 Top10 与 7 天磁盘曲线的监控中心。支持鼠标穿透与托盘设置。
+> 常驻 Windows 桌面的硬件仪表盘：CPU / GPU / 内存 / 磁盘实时占用、每核心负载点阵、各指标 Top3 应用，外加一个带 Top10 与 7 天磁盘曲线的监控中心。原生 Rust 单进程，支持鼠标穿透与托盘设置。
 
 <p>
   <img alt="platform" src="https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-1f6feb?style=flat-square" />
-  <img alt="python" src="https://img.shields.io/badge/Python-3.11%2B-3776ab?style=flat-square&logo=python&logoColor=white" />
-  <img alt="qt" src="https://img.shields.io/badge/PySide6-6.12-41cd52?style=flat-square&logo=qt&logoColor=white" />
+  <img alt="rust" src="https://img.shields.io/badge/Rust-stable-dea584?style=flat-square&logo=rust&logoColor=white" />
   <a href="https://github.com/dps-product/sys-hud/releases/latest"><img alt="release" src="https://img.shields.io/github/v/release/dps-product/sys-hud?style=flat-square&color=34d399" /></a>
 </p>
 
@@ -15,28 +14,26 @@
 
 官网介绍：[dps-product.github.io/sys-hud](https://dps-product.github.io/sys-hud/)
 
-> Rust 重构版正在 [`rust/`](rust/README.md) 开发：单进程原生采样、原生 Win32 托盘，实测空闲约 2% 单核、工作集约 161 MB、单文件约 4.2 MB。原 Python 版仍是当前正式发布版本。
-
 ## 功能
 
 - **四项指标**：CPU、GPU、内存的总量与占用百分比，进度条 + 大号百分比。
 - **磁盘**：每块盘一行，显示盘符、使用进度、剩余 / 总量，以及近 2 小时的负载条带（3 分钟一格，颜色沿用绿 / 橙 / 红）。
-- **每核心负载**：CPU 说明行右侧用一排细条替代线程数，一条对应一个逻辑核心。
+- **每核心负载**：CPU 说明行右侧用一排细点替代线程数，一个点对应一个逻辑核心。
 - **Top3 应用**：悬浮窗每项指标列出占用最高的三个进程，带真实图标；自动过滤 `System`、`Memory Compression`、本程序自身等伪进程。
 - **监控中心**：托盘单击打开双栏面板。左侧是窄设置栏，右侧是深度监控：CPU / GPU / 内存各列 Top10 应用，每块磁盘一行容量进度条，磁盘支持 7 天曲线与高负载归因。
 - **7 天磁盘历史**：30 分钟一个桶、最多 336 个桶；每块盘一条曲线。高负载点会标出该时段进程 IO 最高的应用（图标 + 名称），并记录峰值时的磁盘读/写吞吐与队列长度，列出占用最高的 3 次高负载。
-- **硬件信息**：CPU 型号、GPU 型号、内存类型 / 频率 / 条数，以及可用 / 总显存与可用 / 总内存。
-- **不挡操作**：卡片可拖拽并记住位置；穿透模式下点击直接落到后面的窗口，鼠标悬停时整体淡出。需要挪位置时，在设置里点「调整位置」即可临时恢复拖动。
-- **托盘入口**：单击托盘图标打开设置，双击显示 / 隐藏，右键菜单含穿透与退出。
-- **低开销**：实测合计约 2.7% 单核占用（含 v1.4 新增读写/队列计数器），1.5 秒采样一次。
+- **硬件信息**：CPU 型号与线程数、GPU 型号与可用 / 总显存、内存类型 / 频率 / 条数与可用 / 总量。
+- **不挡操作**：关闭穿透后可直接拖动卡片并记住位置；穿透模式下点击直接落到后面的窗口，鼠标悬停时整体淡出。
+- **托盘入口**：单击托盘图标打开监控中心，双击显示 / 隐藏，右键菜单含穿透与退出。
+- **低开销**：单进程，空闲实测约 2.1–2.3% 单核、工作集约 161 MB，1.5 秒采样一次。
 
 ## 界面说明
 
 | 区块 | 左侧 | 右侧 |
 | --- | --- | --- |
-| CPU | 型号（如 `i7-12700`） | 每逻辑核心细条（20 线程 → 20 条） |
+| CPU | 型号（如 `i7-12700`）+ 线程数 | 每逻辑核心负载点阵（20 线程 → 20 点） |
 | GPU | 型号（如 `RTX 3060`） | 可用 / 总显存（如 `可用 10.1G/12.0G`） |
-| 内存 | 规格（如 `DDR4 3200 ×2`） | 可用 / 总量（如 `可用 30G/63.73G`） |
+| 内存 | 可用 / 总量（如 `可用 30G/63.73G`） | 规格（如 `DDR4 3200 ×2`） |
 | 磁盘 | 盘符 + 使用进度 | 剩余 / 总量（如 `余 147G/477G`）+ 近 2 小时负载条带 |
 
 三档状态：
@@ -45,15 +42,15 @@
 - 橙色：有点吃力（CPU / GPU 70% / 75% 起，磁盘 80% 起）
 - 红色：接近吃满（CPU 88% / GPU 90% / 内存 / 磁盘 92% 起）
 
-每核心细条使用更克制的配色：默认是与说明文字同色的低饱和灰蓝，≥80% 转低饱和橙色，≥95% 才转低饱和红色。
+每核心点阵使用更克制的配色：默认是与说明文字同色的低饱和灰蓝，≥80% 转低饱和橙色，≥95% 才转低饱和红色。
 
 ### 监控中心
 
-托盘单击、再启动一次程序，或右键托盘菜单「打开设置面板」即可进入。面板会从 mini 悬浮窗的位置和尺寸平滑展开到 1000 × 700；点右上角关闭时反向缩回 mini，再恢复悬浮窗，避免两块面板互相遮挡。
+托盘单击、右键悬浮窗，或再次启动程序即可进入。面板会从 mini 悬浮窗的位置和尺寸平滑展开到 1000 × 700；点右上角关闭时反向缩回 mini，再恢复悬浮窗，避免两块面板互相遮挡。
 
 | 区域 | 内容 |
 | --- | --- |
-| 左侧设置栏 | 刷新频率、透明度、悬停透明度、穿透 / 置顶 / 自启、调整位置、重置位置、退出 |
+| 左侧设置栏 | 刷新频率、整体 / 悬停透明度、穿透 / 始终置顶 / 开机自启、重置位置、退出 |
 | CPU / GPU / 内存 | 当前百分比 + 进度条 + 该指标的 Top10 进程，带真实图标与数值 |
 | 磁盘 | 每块盘容量进度条、7 天负载曲线、≥80% 峰值标记与 Top3 高负载归因（含读写方向 / 吞吐 / 队列） |
 
@@ -63,17 +60,27 @@
 
 ### 下载安装（推荐）
 
-1. 到 [Releases](https://github.com/dps-product/sys-hud/releases/latest) 下载 `SysHUD-v1.4.1.zip`；
-2. 解压后双击 `SysHUD.exe`；
+1. 到 [Releases](https://github.com/dps-product/sys-hud/releases/latest) 下载 `SysHUD-v2.0.0.zip`；
+2. 解压后双击 `syshud.exe`；
 3. 或者运行压缩包里的 `install.ps1`，安装到 `%LOCALAPPDATA%\Programs\SysHUD` 并启动。
 
 > 首次运行若提示“未知发布者”，选择“仍要运行”。程序不需要管理员权限。
 
-### 从源码运行
+### 从源码构建
+
+需要 Rust stable（CI 使用 MSVC 工具链，本机也验证过 GNU 工具链）：
 
 ```powershell
-python -m pip install -r requirements.txt
-python run.pyw
+rustup toolchain install stable
+cargo build --release --manifest-path rust\Cargo.toml
+.\rust\target\release\syshud.exe
+```
+
+调试用假数据，不读取真实硬件：
+
+```powershell
+.\rust\target\release\syshud.exe --demo
+.\rust\target\release\syshud.exe --demo --panel
 ```
 
 ### 托盘图标看不到？
@@ -86,96 +93,75 @@ Windows 11 默认把新图标收进任务栏的 `^` 溢出区。点击 `^` 即�
 
 | 操作 | 效果 |
 | --- | --- |
-| 拖动卡片 | 移动位置，自动记住 |
-| 右键卡片 | 菜单：设置 / 穿透 / 隐藏 / 退出 |
+| 拖动卡片 | 关闭穿透后可移动位置，自动记住 |
+| 右键卡片 | 打开监控中心 |
 | 托盘单击 | 从 mini 位置展开监控中心（左侧设置 / 右侧深度数据） |
 | 主面板右上角关闭 | 缩回 mini 位置并恢复悬浮窗 |
-| 穿透模式下「调整位置」 | 临时关闭穿透，拖动 mini 后再点「完成调整」恢复 |
 | 托盘双击 | 显示 / 隐藏悬浮窗 |
 | 托盘右键 | 菜单：设置 / 显示 / 穿透 / 退出 |
 
-穿透模式使用 `WS_EX_TRANSPARENT`，点击会直接落到后方窗口；鼠标进入卡片时整体淡到 16% 不透明度，离开后恢复。开启穿透后，设置面板「穿透模式」下方会出现「调整位置」：点击后临时关闭穿透并在卡片上画虚线框，拖到目标位置再点「完成调整」，穿透随即恢复并保存坐标。需要设置时单击托盘图标，或再启动一次程序唤起已有实例的监控中心。
+穿透模式使用 `WS_EX_TRANSPARENT`，点击会直接落到后方窗口；鼠标进入卡片时整体淡到 16% 不透明度，离开后恢复。需要挪位置或改设置时，在监控中心关掉「穿透模式」，拖动卡片，再重新打开即可。
 
 ## 设置项
 
 - 刷新频率：1s / 1.5s / 2s / 3s
-- 卡片不透明度：50% – 100%
-- 悬停不透明度：4% – 60%
-- 穿透模式、窗口置顶、开机自启
+- 整体透明度：50% – 100%
+- 悬停透明度：4% – 60%
+- 穿透模式、始终置顶、开机自启
 - 重置位置、退出
 
-配置、日志与磁盘历史位于 `%APPDATA%\SysHUD\`（`config.json`、`app.log`、`disk_history.json`）；该目录不可写时自动回退到 exe 同级的 `data\`。
+配置、日志与磁盘历史位于 `%APPDATA%\SysHUD-Rust\`（`config.json`、`app.log`、`disk_history.json`）；该目录不可写时自动回退到 exe 同级的 `data\`。
 
 ## 性能开销
 
-i7-12700（20 线程）、1.5s 刷新，v1.3 基线连续 60 秒实测：
+i7-12700（20 线程）、1.5s 刷新，Rust release 构建：
 
-| 进程 | CPU（单核） | CPU（全机） | 私有内存 |
+| 进程 | CPU（单核） | CPU（全机） | 工作集 |
 | --- | --- | --- | --- |
-| 悬浮窗 `SysHUD.exe` | 0.96% | 0.05% | 129 MB |
-| 采样 `sampler.ps1` | 1.46% | 0.07% | 80 MB |
-| 合计 | **2.42%** | **0.12%** | 约 210 MB |
+| `syshud.exe`（单进程） | 约 2.1–2.3% | 约 0.11% | 约 161 MB |
 
-每核心数据与 CPU 总占用来自同一个 `\Processor(*)\% Processor Time` 计数器数组，单次采样约 20–30ms；细条每 1.5 秒才重绘一次。
-
-新增读/写/队列计数器后，单次采样内部耗时中位数从 13ms 增至 17ms（+4ms / 1.5s，约 +0.27% 单核）。这些计数器与原有计数器共用同一次 PDH 查询，不新增进程或 WMI 查询；每 1.5 秒的 JSON 只多约 1–2KB。
-
-监控中心只在打开时绘制；磁盘历史每 1.5 秒做一次 336 桶的内存归并，最多每 2 分钟落盘一次。相比采样进程，这部分开销在噪声范围内。
+单次采样约 3–15ms，在独立采样线程完成，不阻塞界面绘制；每核心点阵每 1.5 秒才重绘一次。监控中心只在打开时绘制；磁盘历史每 1.5 秒做一次 336 桶的内存归并，最多每 2 分钟落盘一次。
 
 ## 数据来源
 
-- 采样进程：`resources/sampler.ps1`，由主程序以隐藏窗口常驻启动，通过 stdout 输出 JSON 行。
-- 首选路径：PowerShell 内嵌 C#（`Add-Type`）直接调用 PDH 性能计数器，按进程统计 CPU / 内存 / GPU Engine / IO，并读取 `IO Read Bytes/sec`、`IO Write Bytes/sec`。
-- 兜底路径：`Add-Type` 被策略或权限拦截时，自动切到 WMI 性能类（`Win32_PerfFormattedData_*`）。数值仍可用，但每进程 GPU 占用为空。
-- GPU 总量优先用 `nvidia-smi` 轮询（2.5s），失败时回退到 PDH 的 GPU Engine 汇总。
-- 内存规格来自 `Win32_PhysicalMemory`（类型 / 频率 / 条数），只在启动时读取一次。
-- 磁盘容量来自 `DriveInfo`（固定盘与已就绪的可移动盘）；磁盘负载来自 `\LogicalDisk(*)\% Disk Time`，读/写吞吐来自 `Disk Read/Write Bytes/sec`，队列来自 `Avg. Disk Queue Length`；WMI 兜底时用 `Win32_PerfFormattedData_PerfDisk_LogicalDisk` 的同名字段。
+- 单进程原生采样，不启动 PowerShell 或 WMI 中转。
+- CPU / 进程 / 磁盘：PDH 性能计数器，一次查询拿到总量与每进程数据（`\Process(*)\% Processor Time`、`Working Set - Private`、`IO Data Bytes/sec`、`\LogicalDisk(*)\% Disk Time` 等）。
+- 进程枚举：`NtQuerySystemInformation`。
+- GPU：优先直连 `nvml.dll` 读取显存与利用率；不可用时回退 PDH `GPU Engine` 汇总。
+- 内存规格：`Win32_PhysicalMemory`（类型 / 频率 / 条数），只在启动时读取一次。
+- 磁盘容量：`DriveInfo`（固定盘与已就绪的可移动盘）。
+- 进程图标：`SHGetFileInfoW` 提取 exe 图标，失败时回退彩色首字母方块。
 - 悬浮窗的磁盘负载条带：40 个桶 × 3 分钟，覆盖近 2 小时，只存在内存里。
-- 监控中心的磁盘历史：336 个桶 × 30 分钟，覆盖 7 天，持久化到 `%APPDATA%\SysHUD\disk_history.json`。每桶记录每块盘的峰值、峰值时刻的磁盘读/写/队列，以及进程 IO 最高的应用及其读/写拆分。
-
-## 构建
-
-需要 Python 3.11+、PySide6 与 PyInstaller：
-
-```powershell
-python -m pip install -r requirements.txt pyinstaller
-.\build.ps1
-```
-
-或手动执行：
-
-```powershell
-pyinstaller --noconfirm --windowed --name SysHUD --icon resources\icon.ico --add-data "resources/sampler.ps1;resources" run.pyw
-```
-
-产物在 `dist\SysHUD\`（onedir，`_internal` 需与 exe 一起分发）。
-
-## 自检
-
-```powershell
-python tests\selftest.py
-```
-
-离屏验证三档阈值、悬停淡出 / 恢复、Top3 排序、系统进程过滤、每核心数据、内存规格解析、磁盘行数与负载入桶；另外覆盖 7 天历史入桶 / 归因 / 读写队列 / 旧存档兼容 / 裁剪 / 持久化、5 块盘进度条渲染、开关旋钮边界、监控中心双栏几何与 Top10 渲染。
+- 监控中心的磁盘历史：336 个桶 × 30 分钟，覆盖 7 天，持久化到 `%APPDATA%\SysHUD-Rust\disk_history.json`，兼容旧版存档。
 
 ## 目录结构
 
 ```text
-app/            主程序（窗口、绘制、采样、设置、Win32 调用）
-resources/      sampler.ps1 与图标
-tests/          离屏自检
+rust/           Rust 主程序（Cargo 工程）
+  src/
+    app.rs        eframe 应用、托盘事件、动画、窗口状态
+    hud.rs        迷你悬浮窗
+    panel.rs      监控中心
+    sampler.rs    采样调度
+    pdh.rs        PDH 计数器
+    procs.rs      进程枚举与 TopN
+    nvml.rs       NVML 动态加载
+    history.rs    7 天磁盘历史
+    tray.rs       原生 Win32 托盘
+    winapi.rs     窗口 / 位置 / 穿透 / 单实例
 docs/           GitHub Pages 官网
-build.ps1       PyInstaller 打包
 install.ps1     安装到 %LOCALAPPDATA%\Programs\SysHUD
+resources/      图标
 ```
 
 ## 已知限制
 
-- 每进程 GPU 占用依赖 PDH 的 `GPU Engine` 计数器；WMI 兜底模式下只显示 GPU 总占用。
-- 多显卡机器取显存最大的那块（通常是独显）。
+- 仅支持 Windows 10 / 11 x64。
+- 每进程 GPU 占用来自 PDH `GPU Engine` 计数器，无法精确到每进程显存；多显卡机器取显存最大的那块。
 - 悬浮窗的 2 小时磁盘条带只记录程序运行期间的数据，重启后从头累积；监控中心的 7 天历史会跨重启保留。
-- 磁盘高负载归因的应用部分基于进程总 IO，无法精确到「某块盘 + 某进程」；读/写/队列是磁盘级数据，网络盘与光驱不显示。
-- 托盘图标位于隐藏图标区时，需要先在任务栏设置里固定。
+- 磁盘高负载归因的应用部分基于进程总 IO，无法精确到「某块盘 × 某进程」；读/写/队列是磁盘级数据，网络盘与光驱不显示。
+- 如果资源管理器以管理员权限运行、而本程序以普通权限运行，Windows UIPI 会拒绝托盘注册；请以相同权限启动。
+- 暂无安装器与自动更新，升级时替换 `syshud.exe` 即可，配置会保留。
 
 ## Code signing policy
 

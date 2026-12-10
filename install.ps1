@@ -3,27 +3,30 @@ param([switch]$NoLaunch)
 
 $ErrorActionPreference = 'Stop'
 
-$src = Join-Path $PSScriptRoot 'dist\SysHUD'
-if (-not (Test-Path -LiteralPath (Join-Path $src 'SysHUD.exe'))) {
-    $src = $PSScriptRoot
+$srcExe = $null
+foreach ($dir in @($PSScriptRoot, (Join-Path $PSScriptRoot 'rust\target\release'))) {
+    $candidate = Join-Path $dir 'syshud.exe'
+    if (Test-Path -LiteralPath $candidate) {
+        $srcExe = $candidate
+        break
+    }
 }
-$srcExe = Join-Path $src 'SysHUD.exe'
-if (-not (Test-Path -LiteralPath $srcExe)) {
-    throw '请先运行 build.ps1 生成 dist\SysHUD，或在解压后的目录里运行本脚本'
+if (-not $srcExe) {
+    throw '找不到 syshud.exe：请先 cargo build --release --manifest-path rust\Cargo.toml，或在解压后的发行目录里运行本脚本'
 }
 
 $dest = Join-Path $env:LOCALAPPDATA 'Programs\SysHUD'
-$destExe = Join-Path $dest 'SysHUD.exe'
+$destExe = Join-Path $dest 'syshud.exe'
 New-Item -ItemType Directory -Path $dest -Force | Out-Null
 
-$running = Get-Process -Name SysHUD -ErrorAction SilentlyContinue |
+$running = Get-Process -Name syshud -ErrorAction SilentlyContinue |
     Where-Object { $_.Path -eq $destExe }
 if ($running) {
     $running | Stop-Process -Force
     Start-Sleep -Milliseconds 600
 }
 
-Copy-Item -Path (Join-Path $src '*') -Destination $dest -Recurse -Force
+Copy-Item -LiteralPath $srcExe -Destination $destExe -Force
 Write-Host "installed: $destExe"
 
 if (-not $NoLaunch) {

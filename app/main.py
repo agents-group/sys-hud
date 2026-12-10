@@ -7,7 +7,7 @@ import sys
 import traceback
 from pathlib import Path
 
-from PySide6.QtCore import QObject, Qt, QTimer
+from PySide6.QtCore import QObject, QRect, Qt, QTimer
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
@@ -22,9 +22,10 @@ from .winapi import (
     instance_signaled,
     release_handle,
     set_autostart,
+    set_topmost,
 )
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 EVENT_NAME = "Local\\SysHUD-Show-7B3C"
 
 
@@ -214,6 +215,7 @@ class Controller(QObject):
         self.history = DiskHistory()
         self._last_metrics: dict | None = None
         self._last_gpu: dict = {}
+        self._adjusting = False
 
         self.hud = HudWindow(self.cfg, cpu_model())
         self.hud.request_settings.connect(self.open_settings)
@@ -315,6 +317,8 @@ class Controller(QObject):
             self.hud.set_passthrough_active(bool(self.cfg.get("passthrough")))
         if self.settings is not None:
             self.settings.apply_config(self.cfg)
+        if self._adjusting and changed_passthrough:
+            self.finish_position_adjust(notify=False)
         self.tray.sync()
         save_config(self.cfg)
 
@@ -335,30 +339,81 @@ class Controller(QObject):
     # ------------------------------------------------------------------ windows
     def open_settings(self) -> None:
         if self.settings is None:
-            self._hud_was_visible = self.hud.isVisible()
-            if self._hud_was_visible:
+            hud_rect = QRect(self.hud.geometry())
+            if self.hud.isVisible():
                 self.hud.hide()
-            self.settings = MainWindow(self.cfg, VERSION, cpu_model())
+            screen = QGuiApplication.screenAt(hud_rect.center()) or QGuiApplication.primaryScreen()
+            self.settings = MainWindow(self.cfg, VERSION, cpu_model(), screen)
             self.settings.settings_changed.connect(self.update_config)
             self.settings.reset_position_requested.connect(self.hud.reset_position)
             self.settings.quit_requested.connect(self.quit)
+            self.settings.adjust_position_requested.connect(self.toggle_position_adjust)
+            self.settings.closing.connect(self._on_settings_closing)
             self.settings.closed.connect(self._settings_closed)
+            self.settings.set_mini_rect_provider(lambda: QRect(self.hud.geometry()))
             if self._last_metrics is not None:
                 self.settings.set_metrics(self._last_metrics, self.history)
             self.settings.set_gpu_info(self._last_gpu or self.gpu.info)
+            self.settings.animate_open(hud_rect)
+        else:
+            self.settings.show()
+            self.settings.raise_()
+            self.settings.activateWindow()
         self.hud.set_passthrough_active(False)
-        self.settings.show()
-        self.settings.raise_()
-        self.settings.activateWindow()
         self.tray.sync()
+
+    def toggle_position_adjust(self) -> None:
+        if self.settings is None:
+            return
+        if self._adjusting:
+            self.finish_position_adjust()
+        else:
+            self.start_position_adjust()
+
+    def start_position_adjust(self) -> None:
+        if self.settings is None or not self.cfg.get("passthrough"):
+            return
+        self._adjusting = True
+        self.hud.set_adjusting(True)
+        self.hud.set_passthrough_active(False)
+        self.hud.setWindowOpacity(float(self.cfg.get("opacity", 0.94)))
+        set_topmost(int(self.hud.winId()), True)
+        self.hud.show()
+        self.hud.raise_()
+        self.settings.set_adjusting(True)
+        self.settings.show_toast("已临时关闭穿透，拖动 mini 面板调整位置")
+        self.tray.sync()
+
+    def finish_position_adjust(self, notify: bool = True) -> None:
+        if not self._adjusting:
+            return
+        self._adjusting = False
+        self.hud.set_adjusting(False)
+        if self.settings is not None:
+            self.settings.set_adjusting(False)
+            if notify:
+                self.settings.show_toast("位置已保存，穿透已恢复")
+        self.hud.apply_config(self.cfg)
+        self.hud.set_passthrough_active(bool(self.cfg.get("passthrough")))
+        self.tray.sync()
+
+    def _on_settings_closing(self) -> None:
+        if self._adjusting:
+            self._adjusting = False
+            self.hud.set_adjusting(False)
+            self.hud.apply_config(self.cfg)
+            self.hud.hide()
 
     def _settings_closed(self) -> None:
         window = self.settings
         self.settings = None
-        if getattr(self, "_hud_was_visible", False):
-            self.show_hud()
-        else:
-            self.hud.set_passthrough_active(bool(self.cfg.get("passthrough")))
+        if self._adjusting:
+            self._adjusting = False
+            self.hud.set_adjusting(False)
+            self.hud.apply_config(self.cfg)
+        if window is not None:
+            window.set_adjusting(False)
+        self.show_hud()
         if window is not None:
             window.deleteLater()
         self.tray.sync()

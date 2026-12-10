@@ -2,7 +2,17 @@ from __future__ import annotations
 
 import time
 
-from PySide6.QtCore import QFileInfo, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import (
+    QEasingCurve,
+    QFileInfo,
+    QParallelAnimationGroup,
+    QPropertyAnimation,
+    QRect,
+    QRectF,
+    QSize,
+    Qt,
+    Signal,
+)
 from PySide6.QtGui import (
     QBrush,
     QColor,
@@ -798,18 +808,30 @@ class MainWindow(QWidget):
     settings_changed = Signal(dict)
     reset_position_requested = Signal()
     quit_requested = Signal()
+    adjust_position_requested = Signal()
+    closing = Signal()
     closed = Signal()
 
-    def __init__(self, cfg: dict, version: str = "", cpu_model: str = "") -> None:
+    def __init__(
+        self, cfg: dict, version: str = "", cpu_model: str = "", screen=None
+    ) -> None:
         super().__init__(None, self._flags())
         self.cfg = dict(cfg)
         self.cpu_model = cpu_model
         self._version = version
+        self._screen = screen or self.screen()
+        self._mini_rect: QRect | None = None
+        self._mini_rect_provider = None
+        self._target_rect = QRect()
+        self._anim: QParallelAnimationGroup | None = None
+        self._closing = False
+        self._allow_close = False
+        self._closed_emitted = False
 
         self.setWindowTitle("SysHUD 监控中心")
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
-        self.setFixedSize(MAIN_W, MAIN_H)
+        self.resize(MAIN_W, MAIN_H)
 
         self.pane = SettingsPane(cfg, version)
         self.pane.setParent(self)
@@ -817,6 +839,7 @@ class MainWindow(QWidget):
         self.pane.settings_changed.connect(self.settings_changed)
         self.pane.reset_position_requested.connect(self.reset_position_requested)
         self.pane.quit_requested.connect(self.quit_requested)
+        self.pane.adjust_position_requested.connect(self.adjust_position_requested)
 
         self.dash = Dashboard(self, cpu_model)
         self.dash.setGeometry(DASH_X, BODY_TOP, DASH_W, DASH_H)
@@ -845,7 +868,7 @@ class MainWindow(QWidget):
         )
 
     def _center(self) -> None:
-        screen = self.screen()
+        screen = self._screen or self.screen()
         if screen is None:
             return
         area = screen.availableGeometry()
@@ -865,14 +888,104 @@ class MainWindow(QWidget):
     def set_gpu_info(self, info: dict) -> None:
         self.dash.set_gpu_info(info)
 
+    def set_adjusting(self, active: bool) -> None:
+        self.pane.set_adjusting(active)
+
+    def set_mini_rect_provider(self, provider) -> None:
+        self._mini_rect_provider = provider
+
     def show_toast(self, text: str) -> None:
         self.pane.show_toast(text)
+
+    # ------------------------------------------------------------------ animation
+    def animate_open(self, start_rect: QRect) -> None:
+        self._mini_rect = QRect(start_rect)
+        self._target_rect = QRect(self.geometry())
+        self.setMinimumSize(0, 0)
+        self.setMaximumSize(16777215, 16777215)
+        self.setGeometry(self._mini_rect)
+        self.setWindowOpacity(0.0)
+        self.show()
+        self.raise_()
+        self.activateWindow()
+
+        group = QParallelAnimationGroup(self)
+        geometry = QPropertyAnimation(self, b"geometry", group)
+        geometry.setDuration(300)
+        geometry.setStartValue(self._mini_rect)
+        geometry.setEndValue(self._target_rect)
+        geometry.setEasingCurve(QEasingCurve.Type.OutCubic)
+
+        fade = QPropertyAnimation(self, b"windowOpacity", group)
+        fade.setDuration(240)
+        fade.setStartValue(0.0)
+        fade.setEndValue(1.0)
+        fade.setEasingCurve(QEasingCurve.Type.OutCubic)
+
+        group.addAnimation(geometry)
+        group.addAnimation(fade)
+        group.finished.connect(self._on_open_finished)
+        self._anim = group
+        group.start()
+
+    def _on_open_finished(self) -> None:
+        if self._closing:
+            return
+        self.setFixedSize(MAIN_W, MAIN_H)
+        self.setWindowOpacity(1.0)
+
+    def animate_close(self) -> None:
+        if self._closing:
+            return
+        target = self._mini_rect
+        if self._mini_rect_provider is not None:
+            try:
+                candidate = self._mini_rect_provider()
+                if isinstance(candidate, QRect) and candidate.isValid():
+                    target = QRect(candidate)
+            except Exception:
+                pass
+        if target is None or not target.isValid():
+            self._finish_close()
+            return
+
+        self._closing = True
+        self.closing.emit()
+        if self._anim is not None:
+            self._anim.stop()
+        self.setMinimumSize(0, 0)
+        self.setMaximumSize(16777215, 16777215)
+
+        group = QParallelAnimationGroup(self)
+        geometry = QPropertyAnimation(self, b"geometry", group)
+        geometry.setDuration(240)
+        geometry.setStartValue(self.geometry())
+        geometry.setEndValue(target)
+        geometry.setEasingCurve(QEasingCurve.Type.InCubic)
+
+        fade = QPropertyAnimation(self, b"windowOpacity", group)
+        fade.setDuration(220)
+        fade.setStartValue(self.windowOpacity())
+        fade.setEndValue(0.0)
+        fade.setEasingCurve(QEasingCurve.Type.InCubic)
+
+        group.addAnimation(geometry)
+        group.addAnimation(fade)
+        group.finished.connect(self._finish_close)
+        self._anim = group
+        group.start()
+
+    def _finish_close(self) -> None:
+        self._closing = False
+        self._allow_close = True
+        self.close()
 
     # ------------------------------------------------------------------ window
     def paintEvent(self, _event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        draw_card(painter, CARD, 16.0)
+        card = QRectF(8, 8, max(0, self.width() - 16), max(0, self.height() - 16))
+        draw_card(painter, card, 16.0)
 
         painter.setFont(font(8.2, QFont.Weight.DemiBold, 1.6))
         painter.setPen(QColor(131, 230, 197))
@@ -900,7 +1013,7 @@ class MainWindow(QWidget):
             )
 
         painter.setPen(QPen(QColor(255, 255, 255, 14), 1))
-        painter.drawLine(20, 46, MAIN_W - 20, 46)
+        painter.drawLine(20, 46, max(20, self.width() - 20), 46)
         painter.end()
 
     def mousePressEvent(self, event) -> None:
@@ -918,6 +1031,12 @@ class MainWindow(QWidget):
         super().keyPressEvent(event)
 
     def closeEvent(self, event) -> None:
-        self.pane.flush()
-        self.closed.emit()
-        super().closeEvent(event)
+        if self._allow_close or self._mini_rect is None:
+            if not self._closed_emitted:
+                self._closed_emitted = True
+                self.pane.flush()
+                self.closed.emit()
+            event.accept()
+            return
+        event.ignore()
+        self.animate_close()

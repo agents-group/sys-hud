@@ -131,6 +131,7 @@ class SettingsPane(QWidget):
     settings_changed = Signal(dict)
     reset_position_requested = Signal()
     quit_requested = Signal()
+    adjust_position_requested = Signal()
 
     def __init__(self, cfg: dict, version: str = "") -> None:
         super().__init__()
@@ -141,6 +142,7 @@ class SettingsPane(QWidget):
         self._patch_timer.setInterval(120)
         self._patch_timer.timeout.connect(self._flush_patch)
         self._pending_patch: dict = {}
+        self._adjusting = False
 
         self.setFixedWidth(PANE_W)
 
@@ -201,6 +203,15 @@ class SettingsPane(QWidget):
                 border-radius: 7px;
             }
             QPushButton#btn:hover { background: rgba(255, 255, 255, 28); }
+            QPushButton#btnActive {
+                border: 1px solid rgba(52, 211, 153, 130);
+                background: rgba(52, 211, 153, 30);
+                color: #a9f0d5;
+                font-size: 11px;
+                padding: 6px 13px;
+                border-radius: 7px;
+            }
+            QPushButton#btnActive:hover { background: rgba(52, 211, 153, 48); }
             QPushButton#danger {
                 border: 1px solid rgba(239, 68, 68, 70);
                 background: rgba(239, 68, 68, 20);
@@ -284,6 +295,22 @@ class SettingsPane(QWidget):
         self.sw_passthrough = self._switch_row(
             box, "穿透模式", "鼠标完全穿透，点击直达后方窗口；悬停自动淡化", "passthrough"
         )
+        self.sw_passthrough.toggled.connect(self._on_passthrough_toggled)
+
+        self.adjust_row = QWidget()
+        adjust_layout = QHBoxLayout(self.adjust_row)
+        adjust_layout.setContentsMargins(0, 3, 0, 3)
+        adjust_layout.setSpacing(8)
+        self.btn_adjust = QPushButton("调整位置")
+        self.btn_adjust.setObjectName("btn")
+        self.btn_adjust.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_adjust.clicked.connect(self.adjust_position_requested.emit)
+        adjust_layout.addWidget(self.btn_adjust, 0)
+        self.adjust_hint = QLabel("临时关闭穿透后拖动")
+        self.adjust_hint.setObjectName("hint")
+        adjust_layout.addWidget(self.adjust_hint, 1)
+        box.addWidget(self.adjust_row)
+
         self.sw_topmost = self._switch_row(box, "始终置顶", "悬浮窗保持在其他窗口之上", "always_on_top")
         self.sw_autostart = self._switch_row(box, "开机自启", "登录 Windows 后自动启动悬浮窗", "autostart")
         return group
@@ -391,6 +418,25 @@ class SettingsPane(QWidget):
         self.sw_passthrough.set_state(bool(self.cfg.get("passthrough")))
         self.sw_topmost.set_state(bool(self.cfg.get("always_on_top")))
         self.sw_autostart.set_state(bool(self.cfg.get("autostart")))
+        passthrough = bool(self.cfg.get("passthrough"))
+        self.adjust_row.setVisible(passthrough)
+        if not passthrough:
+            self.set_adjusting(False)
+
+    def _on_passthrough_toggled(self, checked: bool) -> None:
+        self.adjust_row.setVisible(bool(checked))
+        if not checked:
+            self.set_adjusting(False)
+
+    def set_adjusting(self, active: bool) -> None:
+        self._adjusting = bool(active)
+        self.btn_adjust.setText("完成调整" if self._adjusting else "调整位置")
+        self.btn_adjust.setObjectName("btnActive" if self._adjusting else "btn")
+        self.btn_adjust.style().unpolish(self.btn_adjust)
+        self.btn_adjust.style().polish(self.btn_adjust)
+        self.adjust_hint.setText(
+            "拖动后点此恢复穿透" if self._adjusting else "临时关闭穿透后拖动"
+        )
 
     def _on_slider(self, key: str, value: int, label: QLabel, suffix: str) -> None:
         label.setText(f"{value}{suffix}")

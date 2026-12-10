@@ -14,13 +14,21 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-from PySide6.QtCore import QPoint, Qt  # noqa: E402
+from PySide6.QtCore import QPoint, QRect, Qt  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from app import hud as hud_module  # noqa: E402
 from app.common import state_for  # noqa: E402
 from app.history import BUCKET_SEC, MAX_BUCKETS, DiskHistory  # noqa: E402
-from app.main_window import CARD_H, DASH_W, MAIN_W, PANE_W as MW_PANE_W, Dashboard, MainWindow  # noqa: E402
+from app.main_window import (  # noqa: E402
+    CARD_H,
+    DASH_W,
+    MAIN_H,
+    MAIN_W,
+    PANE_W as MW_PANE_W,
+    Dashboard,
+    MainWindow,
+)
 from app.settings_window import Switch  # noqa: E402
 
 
@@ -210,6 +218,11 @@ def main() -> int:
         check(not window.is_passthrough_active(), "passthrough can be turned off")
         check(window.cursor().shape() == Qt.CursorShape.SizeAllCursor, "drag cursor restored")
 
+        window.set_adjusting(True)
+        check(window._adjusting, "hud enters position-adjust mode")
+        check(not window.grab().isNull(), "hud still renders with the adjust outline")
+        window.set_adjusting(False)
+
         window.close()
     finally:
         hud_module.QCursor = original_cursor
@@ -229,11 +242,35 @@ def main() -> int:
     check(set(main.dash.by_disk) == {"C:", "D:"}, "dashboard receives per-disk history")
     check(main.dash.peaks and main.dash.peaks[-1]["app"] == "code", "dashboard receives peak attribution")
     check(Dashboard._row_value("mem", {"mem": 3 * gib}) == "3.00 GB", "memory rows show GB values")
+
+    main.apply_config({**config, "passthrough": False})
+    check(main.pane.adjust_row.isHidden(), "adjust-position row hides without passthrough")
+    main.apply_config({**config, "passthrough": True})
+    check(not main.pane.adjust_row.isHidden(), "adjust-position row appears with passthrough")
+    check(main.pane.btn_adjust.text() == "调整位置", "adjust button starts in idle state")
+    main.pane.set_adjusting(True)
+    check(main.pane.btn_adjust.text() == "完成调整", "adjust button switches to finish state")
+    main.pane.set_adjusting(False)
+    check(main.pane.btn_adjust.text() == "调整位置", "adjust button returns to idle state")
+
     render = main.grab()
     check(not render.isNull() and render.width() == MAIN_W, "monitoring centre renders offscreen")
     main.close()
 
     check(main.dash.width() > 600, "dashboard is the wide side of the split layout")
+
+    animated = MainWindow(config, "1.3.0", "i7-12700")
+    target = QRect(animated.geometry())
+    start = QRect(10, 20, 221, 500)
+    animated.animate_open(start)
+    check(animated._mini_rect == start, "main window remembers the mini panel origin")
+    check(animated._target_rect == target, "main window keeps the centered target geometry")
+    if animated._anim is not None:
+        animated._anim.stop()
+    animated._on_open_finished()
+    check(animated.width() == MAIN_W and animated.height() == MAIN_H, "open animation ends at full size")
+    animated._allow_close = True
+    animated.close()
 
     app.quit()
     print("all checks passed")

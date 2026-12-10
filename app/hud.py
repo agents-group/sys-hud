@@ -12,6 +12,7 @@ from PySide6.QtGui import (
     QCursor,
     QLinearGradient,
     QPainter,
+    QPen,
     QPixmap,
 )
 from PySide6.QtWidgets import QFileIconProvider, QMenu, QWidget
@@ -108,6 +109,7 @@ class HudWindow(QWidget):
         self._card = CARD
 
         self._passthrough_active = False
+        self._adjusting = False
         self._hovered = False
         self._dragging = False
         self._drag_offset = QPoint(0, 0)
@@ -201,6 +203,10 @@ class HudWindow(QWidget):
 
     def is_passthrough_active(self) -> bool:
         return self._passthrough_active
+
+    def set_adjusting(self, active: bool) -> None:
+        self._adjusting = bool(active)
+        self.update()
 
     # ------------------------------------------------------------------ geometry
     def restore_position(self) -> None:
@@ -412,6 +418,12 @@ class HudWindow(QWidget):
         self._paint_gpu(painter)
         self._paint_mem(painter)
         self._paint_disks(painter)
+        if self._adjusting:
+            pen = QPen(QColor(131, 230, 197, 170), 1.3, Qt.PenStyle.DashLine)
+            pen.setDashPattern([4.0, 3.0])
+            painter.setPen(pen)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRoundedRect(self._card.adjusted(1.5, 1.5, -1.5, -1.5), 14.5, 14.5)
         painter.end()
 
     def _paint_section_header(self, painter: QPainter, index: int, kind: str, pct: float | None) -> None:

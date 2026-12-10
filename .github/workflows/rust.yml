@@ -1,0 +1,23 @@
+name: rust
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'rust/**'
+      - '.github/workflows/rust.yml'
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - name: Build SysHUD Rust
+        run: cargo build --release --manifest-path rust/Cargo.toml
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SysHUD-Rust
+          path: rust/target/release/syshud.exe

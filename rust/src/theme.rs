@@ -1,5 +1,11 @@
-use eframe::egui::{self, Color32, FontData, FontDefinitions, FontFamily};
+use eframe::egui::{self, Color32, FontData, FontDefinitions, FontFamily, FontId};
 use std::sync::Arc;
+
+pub const BOLD: &str = "bold";
+
+pub fn bold_font(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name(BOLD.into()))
+}
 
 pub const TEXT: Color32 = Color32::from_rgb(233, 238, 247);
 pub const TEXT_SOFT: Color32 = Color32::from_rgb(195, 204, 219);
@@ -250,14 +256,21 @@ pub fn elide(text: &str, max_chars: usize) -> String {
 pub fn install_fonts(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
     let candidates = [
-        ("cjk", r"C:\Windows\Fonts\msyh.ttc", 0u32),
-        ("segoe", r"C:\Windows\Fonts\segoeui.ttf", 0u32),
+        ("cjk", r"C:\Windows\Fonts\msyh.ttc", 0u32, false),
+        ("segoe", r"C:\Windows\Fonts\segoeui.ttf", 0u32, false),
+        ("bold-cjk", r"C:\Windows\Fonts\msyhbd.ttc", 0u32, true),
+        ("bold-latin", r"C:\Windows\Fonts\seguisb.ttf", 0u32, true),
     ];
-    for (name, path, index) in candidates {
+    let mut bold_family: Vec<String> = Vec::new();
+    for (name, path, index, bold) in candidates {
         if let Ok(bytes) = std::fs::read(path) {
             let mut data = FontData::from_owned(bytes);
             data.index = index;
             fonts.font_data.insert(name.to_owned(), Arc::new(data));
+            if bold {
+                bold_family.push(name.to_owned());
+                continue;
+            }
             if let Some(family) = fonts.families.get_mut(&FontFamily::Proportional) {
                 family.insert(0, name.to_owned());
             }
@@ -266,6 +279,15 @@ pub fn install_fonts(ctx: &egui::Context) {
             }
         }
     }
+    let proportional = fonts
+        .families
+        .get(&FontFamily::Proportional)
+        .cloned()
+        .unwrap_or_default();
+    bold_family.extend(proportional);
+    fonts
+        .families
+        .insert(FontFamily::Name(BOLD.into()), bold_family);
     ctx.set_fonts(fonts);
 }
 

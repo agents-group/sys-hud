@@ -7,6 +7,7 @@ use windows::Win32::System::Threading::{
     CreateEventW, OpenEventW, OpenProcess, QueryFullProcessImageNameW, SetEvent,
     WaitForSingleObject, EVENT_MODIFY_STATE, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
 };
+use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowW, GetCursorPos, GetWindowLongPtrW, GetWindowRect, SetLayeredWindowAttributes,
     SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, HWND_NOTOPMOST, HWND_TOPMOST, LWA_ALPHA,
@@ -20,6 +21,11 @@ use windows::Win32::Graphics::Gdi::{
 };
 
 use crate::sysinfo::wide;
+
+pub fn local_hms() -> String {
+    let time = unsafe { GetLocalTime() };
+    format!("{:02}:{:02}:{:02}", time.wHour, time.wMinute, time.wSecond)
+}
 
 pub fn find_window(title: &str) -> Option<HWND> {
     let name = wide(title);

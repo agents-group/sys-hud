@@ -308,7 +308,11 @@ pub fn gradient_rrect(
         let t = if horizontal {
             ((point.x - rect.left()) / rect.width().max(1.0)).clamp(0.0, 1.0)
         } else {
-            ((point.y - rect.top()) / rect.height().max(1.0)).clamp(0.0, 1.0)
+            let dx = rect.width().max(1.0);
+            let dy = rect.height().max(1.0);
+            (((point.x - rect.left()) * dx + (point.y - rect.top()) * dy)
+                / (dx * dx + dy * dy))
+                .clamp(0.0, 1.0)
         };
         mesh.colored_vertex(*point, lerp_color(start, end, t));
     }

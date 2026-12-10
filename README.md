@@ -6,14 +6,14 @@
   <img alt="platform" src="https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-1f6feb?style=flat-square" />
   <img alt="python" src="https://img.shields.io/badge/Python-3.11%2B-3776ab?style=flat-square&logo=python&logoColor=white" />
   <img alt="qt" src="https://img.shields.io/badge/PySide6-6.12-41cd52?style=flat-square&logo=qt&logoColor=white" />
-  <a href="https://github.com/agents-group/sys-hud/releases/latest"><img alt="release" src="https://img.shields.io/github/v/release/agents-group/sys-hud?style=flat-square&color=34d399" /></a>
+  <a href="https://github.com/dps-product/sys-hud/releases/latest"><img alt="release" src="https://img.shields.io/github/v/release/dps-product/sys-hud?style=flat-square&color=34d399" /></a>
 </p>
 
 <img src="docs/assets/hud.png" alt="SysHUD 面板" width="320" />
 
 <img src="docs/assets/center.png" alt="SysHUD 监控中心" width="720" />
 
-官网介绍：[agents-group.github.io/sys-hud](https://agents-group.github.io/sys-hud/)
+官网介绍：[dps-product.github.io/sys-hud](https://dps-product.github.io/sys-hud/)
 
 ## 功能
 
@@ -61,7 +61,7 @@
 
 ### 下载安装（推荐）
 
-1. 到 [Releases](https://github.com/agents-group/sys-hud/releases/latest) 下载 `SysHUD-v1.4.1.zip`；
+1. 到 [Releases](https://github.com/dps-product/sys-hud/releases/latest) 下载 `SysHUD-v1.4.1.zip`；
 2. 解压后双击 `SysHUD.exe`；
 3. 或者运行压缩包里的 `install.ps1`，安装到 `%LOCALAPPDATA%\Programs\SysHUD` 并启动。
 

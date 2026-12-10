@@ -79,6 +79,7 @@ pub struct App {
     panel_anim: Option<PanelAnim>,
     panel_create: Rect,
     panel_applied: Option<Rect>,
+    chart: panel::ChartView,
     adjusting: bool,
     toast: Option<(String, Instant)>,
     demo: bool,
@@ -153,6 +154,7 @@ impl App {
             panel_anim: None,
             panel_create: Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 700.0)),
             panel_applied: None,
+            chart: panel::ChartView::default(),
             adjusting: false,
             toast: None,
             demo,
@@ -662,6 +664,7 @@ impl App {
                     metrics.as_ref(),
                     &self.history,
                     &mut self.icons,
+                    &mut self.chart,
                     adjusting,
                     toast.as_deref(),
                 );

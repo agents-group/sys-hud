@@ -1,11 +1,12 @@
 use crate::config::{Config, INTERVALS};
-use crate::history::{DiskHistory, HistoryPoint};
+use crate::history::{DiskHistory, HistoryPoint, BUCKET_SEC};
 use crate::hud::{self, draw_app_icon, elide, text};
 use crate::icons::Icons;
 use crate::model::{AppEntry, Metrics};
 use crate::theme::{self, DIM, DIM_SOFT, TEXT};
 use eframe::egui::{
-    self, Align2, Color32, CursorIcon, FontId, Painter, Pos2, Rect, Sense, Stroke, Vec2,
+    self, Align2, Color32, CursorIcon, FontId, Painter, PointerButton, Pos2, Rect, Sense, Stroke,
+    Vec2,
 };
 
 pub const MAIN_W: f32 = 1000.0;
@@ -37,6 +38,7 @@ const F_PILL: f32 = 9.9;
 const F_LOGO: f32 = 10.9;
 const F_SUB: f32 = 11.2;
 const F_VERSION: f32 = 10.1;
+const CHART_MAX_ZOOM: f32 = 16.0;
 
 const PANE_TITLE: Color32 = Color32::from_rgb(238, 243, 251);
 const PANE_LABEL: Color32 = Color32::from_rgb(219, 227, 240);
@@ -76,12 +78,28 @@ pub struct PanelResult {
     pub actions: Vec<Action>,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct ChartView {
+    zoom: f32,
+    offset: f32,
+}
+
+impl Default for ChartView {
+    fn default() -> Self {
+        Self {
+            zoom: 1.0,
+            offset: 0.0,
+        }
+    }
+}
+
 pub fn draw(
     ctx: &egui::Context,
     cfg: &mut Config,
     metrics: Option<&Metrics>,
     history: &DiskHistory,
     icons: &mut Icons,
+    chart: &mut ChartView,
     adjusting: bool,
     toast: Option<&str>,
 ) -> PanelResult {
@@ -94,7 +112,7 @@ pub fn draw(
             draw_background(&painter, screen);
             draw_header(ui, &painter, &mut result);
             draw_pane(ui, &painter, cfg, adjusting, toast, &mut result);
-            draw_dashboard(ctx, &painter, metrics, history, icons);
+            draw_dashboard(ui, ctx, &painter, metrics, history, icons, chart);
         });
     result
 }
@@ -782,11 +800,13 @@ fn draw_pane(
 }
 
 fn draw_dashboard(
+    ui: &mut egui::Ui,
     ctx: &egui::Context,
     painter: &Painter,
     metrics: Option<&Metrics>,
     history: &DiskHistory,
     icons: &mut Icons,
+    chart: &mut ChartView,
 ) {
     text(
         painter,
@@ -826,6 +846,7 @@ fn draw_dashboard(
         draw_metric_card(painter, rect, kind, metrics, icons);
     }
     draw_disk_card(
+        ui,
         painter,
         Rect::from_min_size(
             Pos2::new(DASH_X, BODY_TOP + DISK_TOP),
@@ -835,6 +856,7 @@ fn draw_dashboard(
         history,
         icons,
         ctx,
+        chart,
     );
 }
 
@@ -1185,12 +1207,14 @@ fn short_cpu_model(raw: &str) -> String {
 }
 
 fn draw_disk_card(
+    ui: &mut egui::Ui,
     painter: &Painter,
     rect: Rect,
     metrics: Option<&Metrics>,
     history: &DiskHistory,
     icons: &mut Icons,
     ctx: &egui::Context,
+    view: &mut ChartView,
 ) {
     card_base(painter, rect);
     let pad = 16.0;
@@ -1205,7 +1229,14 @@ fn draw_disk_card(
 
     let series = history.series();
     let filled = series.iter().filter(|row| row.load.is_some()).count();
-    let span = filled as f32 * 0.5;
+    let first = series.iter().find(|row| row.load.is_some());
+    let last = series.iter().rev().find(|row| row.load.is_some());
+    let span = match (first, last) {
+        (Some(first), Some(last)) => {
+            ((last.ts - first.ts).max(0) as f32 / 3600.0 + 0.5).max(0.0)
+        }
+        _ => 0.0,
+    };
     let peak = series
         .iter()
         .filter_map(|row| row.load)
@@ -1333,18 +1364,20 @@ fn draw_disk_card(
         Pos2::new(rect.left() + pad, rect.top() + DISK_CHART_TOP),
         Vec2::new(inner, DISK_CHART_H),
     );
-    draw_chart(painter, chart, &names, history, &series);
+    draw_chart(ui, painter, chart, &names, history, &series, view);
 
     let peaks = history.peaks(3, 80.0);
     draw_peaks(painter, rect, pad, &peaks, icons, ctx);
 }
 
 fn draw_chart(
+    ui: &mut egui::Ui,
     painter: &Painter,
     chart: Rect,
     names: &[String],
     history: &DiskHistory,
     series: &[HistoryPoint],
+    view: &mut ChartView,
 ) {
     painter.line_segment(
         [
@@ -1380,67 +1413,191 @@ fn draw_chart(
         rgba(180, 105, 110, 150),
     );
 
-    let count = series.len().max(1);
-    let pitch = chart.width() / count as f32;
-    let filled = series.iter().filter(|row| row.load.is_some()).count();
-    if filled < 12 {
-        let hint = if filled == 0 {
-            "正在积累磁盘历史 · 30 分钟一个采样点，最长保留 7 天".to_string()
-        } else {
-            format!("历史数据积累中 · 已记录 {filled} 个半小时时段")
-        };
-        text(
-            painter,
-            Pos2::new(chart.center().x, chart.center().y),
-            Align2::CENTER_CENTER,
-            &hint,
-            F_CAPTION,
-            rgba(255, 255, 255, 92),
-        );
-    }
-    if names.is_empty() {
-        draw_axis(painter, chart, count);
+    let count = series.len();
+    if count == 0 {
+        draw_axis(painter, chart, series, 0.0, 1.0);
         return;
     }
 
+    let filled_indices: Vec<usize> = series
+        .iter()
+        .enumerate()
+        .filter_map(|(index, row)| row.load.map(|_| index))
+        .collect();
+    let filled = filled_indices.len();
+    let (data_first, data_last, data_len) = if filled == 0 {
+        (0usize, count - 1, count as f32)
+    } else {
+        let first = filled_indices[0];
+        let last = filled_indices[filled - 1];
+        (first, last, (last - first + 1) as f32)
+    };
+
+    if filled <= 1 {
+        let (start, visible) = if let Some(index) = filled_indices.first().copied() {
+            let start = (index as f32 - 3.0).max(0.0);
+            (start, (count as f32 - start).max(1.0))
+        } else {
+            (0.0, count as f32)
+        };
+        if let Some(index) = filled_indices.first().copied() {
+            if let Some(load) = series.get(index).and_then(|row| row.load) {
+                let y = chart.bottom() - chart.height() * theme::clamp_pct(load) / 100.0;
+                dashed_h(
+                    painter,
+                    chart.left(),
+                    chart.right(),
+                    y,
+                    rgba(255, 255, 255, 58),
+                );
+                let x = chart.left()
+                    + (index as f32 + 0.5 - start) / visible * chart.width();
+                painter.circle_filled(Pos2::new(x, y), 2.4, rgba(251, 113, 133, 210));
+            }
+        }
+        let hint = if filled == 0 {
+            "暂无历史数据 · 30 分钟一个采样点 · 滚轮缩放 / 左键拖动"
+        } else {
+            "1 个采样点 · 继续运行后曲线会自动铺满"
+        };
+        text(
+            painter,
+            Pos2::new(chart.left() + 6.0, chart.top() + 8.0),
+            Align2::LEFT_CENTER,
+            hint,
+            F_CAPTION,
+            rgba(255, 255, 255, 92),
+        );
+        draw_axis(painter, chart, series, start, visible);
+        return;
+    }
+
+    view.zoom = view.zoom.clamp(1.0, CHART_MAX_ZOOM);
+    let mut visible = (data_len / view.zoom).max(1.0).min(data_len);
+    let max_offset = (data_len - visible).max(0.0);
+    view.offset = view.offset.clamp(0.0, max_offset);
+    let mut start = (data_last as f32 + 1.0 - visible - view.offset).clamp(
+        data_first as f32,
+        (data_last as f32 + 1.0 - visible).max(data_first as f32),
+    );
+
+    let response = ui.interact(
+        chart,
+        ui.id().with("disk-history-chart"),
+        Sense::click_and_drag(),
+    );
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(CursorIcon::Grab);
+    }
+    if response.dragged_by(PointerButton::Primary) {
+        let delta = response.drag_delta().x;
+        if delta.abs() > 0.01 && visible + 0.01 < data_len {
+            view.offset = (view.offset - delta / chart.width() * visible).clamp(0.0, max_offset);
+            start = (data_last as f32 + 1.0 - visible - view.offset).clamp(
+                data_first as f32,
+                (data_last as f32 + 1.0 - visible).max(data_first as f32),
+            );
+            ui.ctx().request_repaint();
+        }
+        ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+    }
+    if response.hovered() {
+        let scroll = ui.ctx().input(|input| input.smooth_scroll_delta.y);
+        if scroll.abs() > 0.01 && data_len > 1.0 {
+            let old_zoom = view.zoom;
+            let new_zoom = (old_zoom * (scroll * 0.0035).exp()).clamp(1.0, CHART_MAX_ZOOM);
+            if (new_zoom - old_zoom).abs() > 0.001 {
+                let anchor = response
+                    .hover_pos()
+                    .map(|pos| ((pos.x - chart.left()) / chart.width()).clamp(0.0, 1.0))
+                    .unwrap_or(0.5);
+                let next_visible = (data_len / new_zoom).max(1.0).min(data_len);
+                let data_anchor = start + anchor * visible;
+                let next_start = (data_anchor - anchor * next_visible).clamp(
+                    data_first as f32,
+                    (data_last as f32 + 1.0 - next_visible).max(data_first as f32),
+                );
+                view.zoom = new_zoom;
+                view.offset = (data_last as f32 + 1.0 - next_visible - next_start)
+                    .clamp(0.0, (data_len - next_visible).max(0.0));
+                visible = next_visible;
+                start = next_start;
+                ui.ctx().request_repaint();
+            }
+        }
+    }
+
+    let end = start + visible;
+    let visible_start = start.floor().max(0.0) as usize;
+    let visible_end = ((end.ceil() as usize).max(visible_start + 1)).min(count);
+    let hint = if filled == 0 {
+        "暂无历史数据 · 30 分钟一个采样点 · 滚轮缩放 / 左键拖动".to_string()
+    } else if filled < 12 {
+        format!("积累中 · {filled} 个采样点 · 滚轮缩放 / 左键拖动")
+    } else if view.zoom > 1.02 {
+        format!("{:.1}x · 滚轮缩放 / 左键拖动", view.zoom)
+    } else {
+        "滚轮缩放 / 左键拖动".to_string()
+    };
+    text(
+        painter,
+        Pos2::new(chart.left() + 6.0, chart.top() + 8.0),
+        Align2::LEFT_CENTER,
+        &hint,
+        F_CAPTION,
+        rgba(255, 255, 255, if filled == 0 { 92 } else { 64 }),
+    );
+
+    if names.is_empty() {
+        draw_axis(painter, chart, series, start, visible);
+        return;
+    }
+
+    let clipped = painter.with_clip_rect(chart);
     for (index, name) in names.iter().enumerate() {
         let rows = history.series_for(name);
         let color = DISK_COLORS[index % DISK_COLORS.len()];
         let stroke = Stroke::new(1.5, rgba(color.r(), color.g(), color.b(), 215));
         let mut points: Vec<Pos2> = Vec::new();
-        for (row_index, row) in rows.iter().enumerate() {
+        for row_index in visible_start..visible_end {
+            let Some(row) = rows.get(row_index) else { break };
             let Some(load) = row.load else {
-                flush_segment(painter, &points, stroke, color);
+                flush_segment(&clipped, &points, stroke, color);
                 points.clear();
                 continue;
             };
-            let x = chart.left() + row_index as f32 * pitch + pitch / 2.0;
+            let x = chart.left() + (row_index as f32 + 0.5 - start) / visible * chart.width();
+            if x < chart.left() - 2.0 || x > chart.right() + 2.0 {
+                flush_segment(&clipped, &points, stroke, color);
+                points.clear();
+                continue;
+            }
             let y = chart.bottom() - chart.height() * theme::clamp_pct(load) / 100.0;
             points.push(Pos2::new(x, y));
         }
-        flush_segment(painter, &points, stroke, color);
+        flush_segment(&clipped, &points, stroke, color);
     }
 
     if series.len() > 1 {
-        let first_ts = series[0].ts;
-        let step = (series[1].ts - first_ts).max(1);
+        let origin = series[0].ts as f64;
         for peak in history.peaks(3, 80.0) {
-            let index = (peak.ts - first_ts) / step;
-            if index < 0 || index >= series.len() as i64 {
+            let index = (peak.ts as f64 - origin) / BUCKET_SEC as f64;
+            let position = index as f32 + 0.5;
+            if position < start || position > end {
                 continue;
             }
-            let x = chart.left() + index as f32 * pitch + pitch / 2.0;
             let Some(load) = peak.load else { continue };
+            let x = chart.left() + (position - start) / visible * chart.width();
             let y = chart.bottom() - chart.height() * theme::clamp_pct(load) / 100.0;
-            painter.line_segment(
+            clipped.line_segment(
                 [Pos2::new(x, y), Pos2::new(x, chart.bottom())],
                 Stroke::new(1.0, rgba(255, 255, 255, 28)),
             );
-            painter.circle_filled(Pos2::new(x, y), 2.6, rgba(251, 113, 133, 235));
+            clipped.circle_filled(Pos2::new(x, y), 2.6, rgba(251, 113, 133, 235));
         }
     }
 
-    draw_axis(painter, chart, count);
+    draw_axis(painter, chart, series, start, visible);
 }
 
 fn flush_segment(painter: &Painter, points: &[Pos2], stroke: Stroke, color: Color32) {
@@ -1451,19 +1608,52 @@ fn flush_segment(painter: &Painter, points: &[Pos2], stroke: Stroke, color: Colo
     }
 }
 
-fn draw_axis(painter: &Painter, chart: Rect, count: usize) {
-    let pitch = chart.width() / count.max(1) as f32;
-    for (fraction, label) in [(0.0f32, "7 天前"), (0.5, "3 天前"), (1.0, "现在")] {
-        let index = ((count.saturating_sub(1)) as f32 * fraction).round() as usize;
-        let x = chart.left() + index as f32 * pitch;
-        let (pos, align) = if fraction >= 1.0 {
-            (Pos2::new(x, chart.bottom() + 12.5), Align2::RIGHT_CENTER)
-        } else if fraction <= 0.0 {
-            (Pos2::new(x, chart.bottom() + 12.5), Align2::LEFT_CENTER)
-        } else {
-            (Pos2::new(x, chart.bottom() + 12.5), Align2::CENTER_CENTER)
+fn draw_axis(
+    painter: &Painter,
+    chart: Rect,
+    series: &[HistoryPoint],
+    start: f32,
+    visible: f32,
+) {
+    let labels = [
+        axis_label(timestamp_at(series, start)),
+        axis_label(timestamp_at(series, start + visible * 0.5)),
+        axis_label(timestamp_at(series, start + visible)),
+    ];
+    for (index, label) in labels.iter().enumerate() {
+        let x = chart.left() + chart.width() * index as f32 * 0.5;
+        let (pos, align) = match index {
+            0 => (Pos2::new(x, chart.bottom() + 12.5), Align2::LEFT_CENTER),
+            2 => (Pos2::new(x, chart.bottom() + 12.5), Align2::RIGHT_CENTER),
+            _ => (
+                Pos2::new(x, chart.bottom() + 12.5),
+                Align2::CENTER_CENTER,
+            ),
         };
         text(painter, pos, align, label, F_CAPTION, rgba(98, 109, 129, 255));
+    }
+}
+
+fn timestamp_at(series: &[HistoryPoint], index: f32) -> i64 {
+    let Some(first) = series.first() else {
+        return 0;
+    };
+    (first.ts as f64 + index.max(0.0) as f64 * BUCKET_SEC as f64).round() as i64
+}
+
+fn axis_label(stamp: i64) -> String {
+    if stamp == 0 {
+        return "等待采样".to_string();
+    }
+    let seconds = (crate::history::now_secs() - stamp as f64).max(0.0);
+    if seconds < 60.0 {
+        "现在".to_string()
+    } else if seconds < 3600.0 {
+        format!("{:.0} 分钟前", seconds / 60.0)
+    } else if seconds < 86400.0 {
+        format!("{:.1} 小时前", seconds / 3600.0)
+    } else {
+        format!("{:.1} 天前", seconds / 86400.0)
     }
 }
 

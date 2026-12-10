@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicIsize, Ordering};
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{
-    GetLastError, HANDLE, HWND, POINT, RECT, ERROR_ALREADY_EXISTS, WAIT_OBJECT_0,
+    GetLastError, BOOL, HANDLE, HWND, POINT, RECT, ERROR_ALREADY_EXISTS, WAIT_OBJECT_0,
 };
 use windows::Win32::System::Threading::{
     CreateEventW, OpenEventW, OpenProcess, QueryFullProcessImageNameW, SetEvent,
@@ -15,8 +15,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_EX_TRANSPARENT,
 };
 use windows::Win32::Foundation::COLORREF;
+use windows::Win32::Graphics::Dwm::{
+    DwmEnableBlurBehindWindow, DWM_BLURBEHIND, DWM_BB_BLURREGION, DWM_BB_ENABLE,
+};
 use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MonitorFromPoint, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    CreateRectRgn, CreateRoundRectRgn, DeleteObject, GetMonitorInfoW, MonitorFromPoint,
+    MonitorFromWindow, SetWindowRgn, HGDIOBJ, HRGN, MONITORINFO, MONITOR_DEFAULTTONEAREST,
     MONITOR_DEFAULTTONULL,
 };
 
@@ -105,6 +109,61 @@ pub fn set_alpha(hwnd: HWND, alpha: f32) {
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style | WS_EX_LAYERED.0 as isize);
         }
         let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), value, LWA_ALPHA);
+    }
+}
+
+/// Restores the per-pixel transparency winit sets up at window creation and
+/// clips the window to a rounded rectangle. Resizing a layered GL window can
+/// leave the area outside the card composited as an opaque black rectangle, so
+/// this is re-applied once the panel has settled at its final size.
+pub fn apply_panel_surface(hwnd: HWND, alpha: f32) {
+    unsafe {
+        // The opening animation clips the window to a hard 1-bit region.
+        // Drop it once the panel has settled so the rounded card keeps its
+        // per-pixel alpha ramp instead of a stair-stepped edge.
+        SetWindowRgn(hwnd, HRGN::default(), BOOL(1));
+        let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        if style & WS_EX_LAYERED.0 as isize == 0 {
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style | WS_EX_LAYERED.0 as isize);
+        }
+
+        let empty = CreateRectRgn(0, 0, -1, -1);
+        let behind = DWM_BLURBEHIND {
+            dwFlags: DWM_BB_ENABLE | DWM_BB_BLURREGION,
+            fEnable: true.into(),
+            hRgnBlur: empty,
+            fTransitionOnMaximized: false.into(),
+        };
+        let _ = DwmEnableBlurBehindWindow(hwnd, &behind);
+        let _ = DeleteObject(HGDIOBJ(empty.0));
+
+        let value = (alpha.clamp(0.0, 1.0) * 255.0).round() as u8;
+        let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), value, LWA_ALPHA);
+    }
+}
+
+pub fn set_rounded_region(hwnd: HWND, width: f32, height: f32, radius: f32) {
+    unsafe {
+        let radius = radius
+            .min(width / 2.0)
+            .min(height / 2.0)
+            .max(0.0);
+        let diameter = (radius * 2.0).round() as i32;
+        let region = CreateRoundRectRgn(
+            0,
+            0,
+            width.round() as i32 + 1,
+            height.round() as i32 + 1,
+            diameter,
+            diameter,
+        );
+        SetWindowRgn(hwnd, region, BOOL(1));
+    }
+}
+
+pub fn clear_panel_surface(hwnd: HWND) {
+    unsafe {
+        SetWindowRgn(hwnd, HRGN::default(), BOOL(1));
     }
 }
 

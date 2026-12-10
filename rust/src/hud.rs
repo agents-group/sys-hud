@@ -269,11 +269,79 @@ pub fn gradient_rrect(
     end: Color32,
     horizontal: bool,
 ) {
+    if rect.width() < 1.0 || rect.height() < 1.0 {
+        return;
+    }
     let radius = radius.min(rect.height() / 2.0).min(rect.width() / 2.0);
-    let mut perimeter: Vec<Pos2> = Vec::with_capacity(40);
+    // Feather the outline inwards by one pixel. Raw triangle fans have hard
+    // edges and visible facets at 1x scale, which is what made the switch
+    // tracks, progress bars and the window card look jagged.
+    let feather = (radius * 0.08)
+        .clamp(0.9, 2.0)
+        .min(rect.height() * 0.34)
+        .min(rect.width() * 0.34)
+        .min(radius.max(0.6))
+        .max(0.4);
+    let steps = ((radius * 1.7).ceil() as usize).clamp(10, 64);
+
+    let inner_rect = rect.shrink(feather);
+    let inner_radius = (radius - feather)
+        .min(inner_rect.height() / 2.0)
+        .min(inner_rect.width() / 2.0);
+    let inner = rounded_perimeter(inner_rect, inner_radius, steps);
+    let outer = rounded_perimeter(rect, radius, steps);
+
+    let t_at = |point: Pos2| -> f32 {
+        if horizontal {
+            ((point.x - rect.left()) / rect.width().max(1.0)).clamp(0.0, 1.0)
+        } else {
+            let dx = rect.width().max(1.0);
+            let dy = rect.height().max(1.0);
+            (((point.x - rect.left()) * dx + (point.y - rect.top()) * dy)
+                / (dx * dx + dy * dy))
+                .clamp(0.0, 1.0)
+        }
+    };
+
+    let mut mesh = egui::epaint::Mesh::default();
+    mesh.colored_vertex(inner_rect.center(), lerp_color(start, end, 0.5));
+    for point in &inner {
+        mesh.colored_vertex(*point, lerp_color(start, end, t_at(*point)));
+    }
+    for point in &outer {
+        let color = lerp_color(start, end, t_at(*point));
+        mesh.colored_vertex(
+            *point,
+            Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 0),
+        );
+    }
+    let count = inner.len() as u32;
+    for index in 0..count {
+        let next = (index + 1) % count;
+        let inner_a = 1 + index;
+        let inner_b = 1 + next;
+        let outer_a = 1 + count + index;
+        let outer_b = 1 + count + next;
+        mesh.add_triangle(0, inner_a, inner_b);
+        mesh.add_triangle(inner_a, outer_a, outer_b);
+        mesh.add_triangle(inner_a, outer_b, inner_b);
+    }
+    painter.add(egui::Shape::mesh(mesh));
+}
+
+fn rounded_perimeter(rect: Rect, radius: f32, steps: usize) -> Vec<Pos2> {
+    let radius = radius.max(0.0);
     let corners = [
-        (Pos2::new(rect.left() + radius, rect.top() + radius), 180.0, 270.0),
-        (Pos2::new(rect.right() - radius, rect.top() + radius), 270.0, 360.0),
+        (
+            Pos2::new(rect.left() + radius, rect.top() + radius),
+            180.0_f32,
+            270.0_f32,
+        ),
+        (
+            Pos2::new(rect.right() - radius, rect.top() + radius),
+            270.0,
+            360.0,
+        ),
         (
             Pos2::new(rect.right() - radius, rect.bottom() - radius),
             0.0,
@@ -285,42 +353,17 @@ pub fn gradient_rrect(
             180.0,
         ),
     ];
-    for (center, start_angle, end_angle) in corners {
-        for step in 0..=4 {
-            let angle = (start_angle + (end_angle - start_angle) * step as f32 / 4.0)
-                .to_radians();
-            perimeter.push(Pos2::new(
+    let mut points = Vec::with_capacity(4 * (steps + 1));
+    for (center, from, to) in corners {
+        for step in 0..=steps {
+            let angle = (from + (to - from) * step as f32 / steps as f32).to_radians();
+            points.push(Pos2::new(
                 center.x + radius * angle.cos(),
                 center.y + radius * angle.sin(),
             ));
         }
     }
-    let mut mesh = egui::epaint::Mesh::default();
-    let mid = (start.to_array().map(f32::from), end.to_array().map(f32::from));
-    let center_color = Color32::from_rgba_unmultiplied(
-        ((mid.0[0] + mid.1[0]) * 0.5) as u8,
-        ((mid.0[1] + mid.1[1]) * 0.5) as u8,
-        ((mid.0[2] + mid.1[2]) * 0.5) as u8,
-        ((mid.0[3] + mid.1[3]) * 0.5) as u8,
-    );
-    mesh.colored_vertex(rect.center(), center_color);
-    for point in &perimeter {
-        let t = if horizontal {
-            ((point.x - rect.left()) / rect.width().max(1.0)).clamp(0.0, 1.0)
-        } else {
-            let dx = rect.width().max(1.0);
-            let dy = rect.height().max(1.0);
-            (((point.x - rect.left()) * dx + (point.y - rect.top()) * dy)
-                / (dx * dx + dy * dy))
-                .clamp(0.0, 1.0)
-        };
-        mesh.colored_vertex(*point, lerp_color(start, end, t));
-    }
-    for index in 0..perimeter.len() {
-        let next = (index + 1) % perimeter.len();
-        mesh.add_triangle(0, 1 + index as u32, 1 + next as u32);
-    }
-    painter.add(egui::Shape::mesh(mesh));
+    points
 }
 
 fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
@@ -365,12 +408,6 @@ pub fn elide(painter: &Painter, value: &str, size: f32, width: f32) -> String {
 
 fn draw_section(painter: &Painter, index: usize, label: &str, pct: Option<f32>, kind: &str) {
     let top = SECTION_TOPS[index];
-    if index > 0 {
-        painter.line_segment(
-            [Pos2::new(LEFT, top - 8.0), Pos2::new(RIGHT, top - 8.0)],
-            Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 12)),
-        );
-    }
     let accent = match kind {
         "cpu" => theme::CPU_TAG,
         "gpu" => theme::GPU_TAG,
@@ -560,7 +597,18 @@ fn draw_mem_caption(painter: &Painter, metrics: Option<&Metrics>) {
         return;
     };
     let free = metrics.mem_total.saturating_sub(metrics.mem_used);
-    let left = if metrics.mem_total > 0 {
+    let hw = mem_hw_text(metrics);
+    if !hw.is_empty() {
+        text(
+            painter,
+            Pos2::new(LEFT, top + 7.0),
+            Align2::LEFT_CENTER,
+            &elide(painter, &hw, 8.0, 90.0),
+            8.0,
+            Color32::from_rgb(93, 104, 123),
+        );
+    }
+    let avail = if metrics.mem_total > 0 {
         format!(
             "可用 {:.0}G/{:.2}G",
             free as f64 / 1024.0 / 1024.0 / 1024.0,
@@ -569,25 +617,14 @@ fn draw_mem_caption(painter: &Painter, metrics: Option<&Metrics>) {
     } else {
         "可用 --".to_string()
     };
-    let right = mem_hw_text(metrics);
     text(
         painter,
-        Pos2::new(LEFT, top + 7.0),
-        Align2::LEFT_CENTER,
-        &left,
+        Pos2::new(RIGHT, top + 7.0),
+        Align2::RIGHT_CENTER,
+        &avail,
         8.0,
         DIM_SOFT,
     );
-    if !right.is_empty() {
-        text(
-            painter,
-            Pos2::new(RIGHT, top + 7.0),
-            Align2::RIGHT_CENTER,
-            &elide(painter, &right, 8.0, 90.0),
-            8.0,
-            Color32::from_rgb(93, 104, 123),
-        );
-    }
 }
 
 fn mem_hw_text(metrics: &Metrics) -> String {
@@ -737,13 +774,6 @@ fn draw_disks(painter: &Painter, metrics: &Metrics, sparks: &DiskSpark) {
     if rows == 0 {
         return;
     }
-    painter.line_segment(
-        [
-            Pos2::new(LEFT, DISK_TOP - 8.0),
-            Pos2::new(RIGHT, DISK_TOP - 8.0),
-        ],
-        Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 12)),
-    );
     painter.circle_filled(
         Pos2::new(LEFT - 4.0, DISK_TOP + 7.0),
         3.4,

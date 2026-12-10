@@ -75,8 +75,9 @@ pub struct App {
     pos_dirty: Option<Instant>,
     panel_open: bool,
     panel_anim: Option<PanelAnim>,
-    panel_create: Rect,
     panel_applied: Option<Rect>,
+    panel_region: bool,
+    hud_rect: Rect,
     chart: panel::ChartView,
     adjusting: bool,
     toast: Option<(String, Instant)>,
@@ -148,8 +149,12 @@ impl App {
             pos_dirty: None,
             panel_open: false,
             panel_anim: None,
-            panel_create: Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 700.0)),
             panel_applied: None,
+            panel_region: false,
+            hud_rect: Rect::from_min_size(
+                Pos2::new(100.0, 100.0),
+                Vec2::new(hud::HUD_W, hud::BASE_H),
+            ),
             chart: panel::ChartView::default(),
             adjusting: false,
             toast: None,
@@ -291,6 +296,9 @@ impl App {
     }
 
     fn update_position(&mut self) {
+        if self.panel_open {
+            return;
+        }
         let Some(hwnd) = self.hwnd else { return };
         let Some((left, top, _, _)) = winapi::window_rect(hwnd) else {
             return;
@@ -311,7 +319,9 @@ impl App {
     }
 
     fn update_alpha(&mut self, ctx: &egui::Context) {
-        let target = if self.panel_open || !self.cfg.show_hud {
+        let target = if self.panel_open {
+            self.cfg.opacity
+        } else if !self.cfg.show_hud {
             0.0
         } else if self.adjusting {
             self.cfg.opacity
@@ -356,7 +366,8 @@ impl App {
     fn update_click_through(&mut self, ctx: &egui::Context) {
         let Some(hwnd) = self.hwnd else { return };
         let desired = !self.adjusting
-            && (self.cfg.passthrough || self.panel_open || !self.cfg.show_hud);
+            && !self.panel_open
+            && (self.cfg.passthrough || !self.cfg.show_hud);
         if self.last_click_through != Some(desired) {
             winapi::set_click_through(hwnd, desired);
             self.last_click_through = Some(desired);
@@ -435,14 +446,16 @@ impl App {
             return;
         }
         let target = self.panel_target(ctx);
+        let hud_rect = self.hud_rect_points(ctx);
         let from = if self.cfg.show_hud {
-            self.hud_rect_points(ctx)
+            hud_rect
         } else {
             target
         };
+        self.hud_rect = hud_rect;
         self.panel_open = true;
-        self.panel_create = from;
         self.panel_applied = None;
+        self.panel_region = false;
         self.panel_anim = Some(PanelAnim {
             start: Instant::now(),
             from,
@@ -452,10 +465,6 @@ impl App {
         self.hovered = false;
         self.last_click_through = None;
         self.update_click_through(ctx);
-        ctx.send_viewport_cmd_to(
-            egui::ViewportId::from_hash_of("syshud-panel"),
-            egui::ViewportCommand::Visible(true),
-        );
         ctx.request_repaint();
     }
 
@@ -466,8 +475,15 @@ impl App {
         if self.panel_anim.is_some_and(|anim| !anim.opening) {
             return;
         }
+        if self.panel_region || self.panel_anim.is_some() {
+            if let Some(hwnd) = self.hwnd {
+                winapi::clear_panel_surface(hwnd);
+            }
+            self.panel_region = false;
+        }
         let ppp = ctx.pixels_per_point();
-        let from = winapi::find_window("SysHUD 监控中心")
+        let from = self
+            .hwnd
             .and_then(winapi::window_rect)
             .map(|(left, top, right, bottom)| {
                 Rect::from_min_size(
@@ -481,9 +497,9 @@ impl App {
             .unwrap_or_else(|| {
                 self.panel_anim
                     .map(|anim| anim.progress().1)
-                    .unwrap_or(self.panel_create)
+                    .unwrap_or(self.hud_rect)
             });
-        let to = self.hud_rect_points(ctx);
+        let to = self.hud_rect;
         self.panel_anim = Some(PanelAnim {
             start: Instant::now(),
             from,
@@ -497,6 +513,10 @@ impl App {
         self.panel_open = false;
         self.panel_anim = None;
         self.panel_applied = None;
+        if let Some(hwnd) = self.hwnd {
+            winapi::clear_panel_surface(hwnd);
+        }
+        self.panel_region = false;
         self.adjusting = false;
         self.cfg.show_hud = true;
         if !self.demo {
@@ -504,25 +524,8 @@ impl App {
         }
         self.last_click_through = None;
         self.update_click_through(ctx);
-        ctx.request_repaint();
-    }
-
-    fn toggle_adjust(&mut self, ctx: &egui::Context) {
-        if !self.cfg.passthrough {
-            return;
-        }
-        self.adjusting = !self.adjusting;
-        self.toast = Some((
-            if self.adjusting {
-                "已临时关闭穿透，拖动悬浮窗调整位置"
-            } else {
-                "位置已保存，穿透已恢复"
-            }
-            .to_string(),
-            Instant::now(),
-        ));
-        self.last_click_through = None;
-        self.update_click_through(ctx);
+        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(self.hud_rect.size()));
+        ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(self.hud_rect.min));
         ctx.request_repaint();
     }
 
@@ -532,7 +535,14 @@ impl App {
         let ppp = ctx.pixels_per_point();
         let x = area.2 - (hud::HUD_W * ppp) as i32 - 24;
         let y = area.1 + 60;
-        winapi::set_position(hwnd, x, y);
+        if self.panel_open {
+            self.hud_rect = Rect::from_min_size(
+                Pos2::new(x as f32 / ppp, y as f32 / ppp),
+                self.hud_rect.size(),
+            );
+        } else {
+            winapi::set_position(hwnd, x, y);
+        }
         self.cfg.x = Some(x);
         self.cfg.y = Some(y);
         if !self.demo {
@@ -543,6 +553,8 @@ impl App {
     }
 
     fn quit(&mut self, ctx: &egui::Context) {
+        self.panel_open = false;
+        self.panel_anim = None;
         if !self.demo {
             self.history.save(true);
             self.cfg.save();
@@ -588,7 +600,6 @@ impl App {
         }
         let mut cfg = self.cfg.clone();
         let metrics = self.latest.clone();
-        let adjusting = self.adjusting;
         let toast = self
             .toast
             .as_ref()
@@ -606,77 +617,71 @@ impl App {
             (previous.min - applied.min).length() > 0.5
                 || (previous.size() - applied.size()).length() > 0.5
         });
-        let creating = self.panel_create;
-        let mut changed = false;
-        let mut actions: Vec<Action> = Vec::new();
+        let opening = self.panel_anim.map_or(true, |anim| anim.opening);
         let mut close_requested = false;
-        let mut finished_closing = false;
-
-        ctx.show_viewport_immediate(
-            egui::ViewportId::from_hash_of("syshud-panel"),
-            egui::ViewportBuilder::default()
-                .with_title("SysHUD 监控中心")
-                .with_inner_size([creating.width().max(160.0), creating.height().max(160.0)])
-                .with_position([creating.left(), creating.top()])
-                .with_decorations(false)
-                .with_transparent(true)
-                .with_resizable(true)
-                .with_always_on_top()
-                .with_taskbar(true),
-            |ctx, _class| {
-                if ctx.input(|input| input.viewport().close_requested()) {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-                    close_requested = true;
+        if ctx.input(|input| input.viewport().close_requested()) {
+            log("panel close requested by window");
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            close_requested = true;
+        }
+        if need_resize {
+            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(desired_size));
+            ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(applied.min));
+            if opening {
+                if let Some(hwnd) = self.hwnd {
+                    winapi::set_rounded_region(
+                        hwnd,
+                        desired_size.x,
+                        desired_size.y,
+                        panel::WINDOW_RADIUS,
+                    );
                 }
-                if need_resize {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(desired_size));
-                    ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(desired.min));
-                }
-                if let Some((progress, _)) = anim_rect {
-                    if progress >= 1.0 && !self.panel_anim.map(|anim| anim.opening).unwrap_or(true) {
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
-                        finished_closing = true;
-                    }
-                    ctx.request_repaint();
-                }
-                let result = panel::draw(
-                    ctx,
-                    &mut cfg,
-                    metrics.as_ref(),
-                    &self.history,
-                    &mut self.icons,
-                    &mut self.chart,
-                    adjusting,
-                    toast.as_deref(),
-                );
-                changed = result.changed;
-                actions = result.actions;
-            },
+            }
+        }
+        if let Some((progress, _)) = anim_rect {
+            if progress >= 1.0 && self.panel_anim.is_some_and(|anim| !anim.opening) {
+                self.finish_panel_close(ctx);
+                return;
+            }
+        }
+        if self.panel_anim.is_none() && !self.panel_region {
+            if let Some(hwnd) = self.hwnd {
+                winapi::apply_panel_surface(hwnd, self.current_alpha);
+                self.panel_region = true;
+            }
+        }
+        let result = panel::draw(
+            ctx,
+            &mut cfg,
+            metrics.as_ref(),
+            &self.history,
+            &mut self.icons,
+            &mut self.chart,
+            toast.as_deref(),
         );
         if need_resize {
             self.panel_applied = Some(applied);
         }
 
-        if changed {
+        if result.changed {
             self.cfg = cfg;
             self.apply_config(ctx);
         }
-        if finished_closing {
-            self.finish_panel_close(ctx);
-            return;
-        }
         if close_requested {
             self.start_panel_close(ctx);
+            return;
         }
-        for action in actions {
+        for action in result.actions {
             match action {
-                Action::Close => self.start_panel_close(ctx),
+                Action::Close => {
+                    log("panel closed by close button");
+                    self.start_panel_close(ctx);
+                }
                 Action::Quit => {
                     self.quit(ctx);
                     return;
                 }
                 Action::ResetPosition => self.reset_position(ctx),
-                Action::ToggleAdjust => self.toggle_adjust(ctx),
             }
         }
         if self.panel_anim.is_some_and(|anim| anim.opening && anim.start.elapsed().as_secs_f32() >= PANEL_ANIM) {

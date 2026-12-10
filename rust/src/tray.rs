@@ -484,19 +484,20 @@ pub fn icon_rgba() -> (Vec<u8>, u32, u32) {
         for x in 0..SIZE {
             let px = x as f32 + 0.5;
             let py = y as f32 + 0.5;
-            let inside = rounded_rect(px, py, 1.5, 1.5, 29.0, 29.0, 7.0);
-            if !inside {
+            let distance = rounded_rect_distance(px, py, 1.5, 1.5, 29.0, 29.0, 7.0);
+            let coverage = (0.5 - distance).clamp(0.0, 1.0);
+            if coverage <= 0.0 {
                 continue;
             }
             let t = (py - 1.5) / 29.0;
-            let r = (58.0 + (46.0 - 58.0) * t) as u8;
-            let g = (132.0 + (200.0 - 132.0) * t) as u8;
-            let b = (232.0 + (190.0 - 232.0) * t) as u8;
+            let r = (58.0 + (16.0 - 58.0) * t) as u8;
+            let g = (63.0 + (18.0 - 63.0) * t) as u8;
+            let b = (74.0 + (23.0 - 74.0) * t) as u8;
             let index = ((y * SIZE + x) * 4) as usize;
             data[index] = r;
             data[index + 1] = g;
             data[index + 2] = b;
-            data[index + 3] = 255;
+            data[index + 3] = (coverage * 255.0).round() as u8;
         }
     }
     let bars = [(8u32, 8u32, 16u32), (13, 8, 20), (18, 8, 24)];
@@ -516,7 +517,7 @@ pub fn icon_rgba() -> (Vec<u8>, u32, u32) {
     (data, SIZE, SIZE)
 }
 
-fn rounded_rect(
+fn rounded_rect_distance(
     px: f32,
     py: f32,
     left: f32,
@@ -524,13 +525,13 @@ fn rounded_rect(
     right: f32,
     bottom: f32,
     radius: f32,
-) -> bool {
-    if px < left || px > right || py < top || py > bottom {
-        return false;
-    }
-    let cx = px.clamp(left + radius, right - radius);
-    let cy = py.clamp(top + radius, bottom - radius);
-    let dx = px - cx;
-    let dy = py - cy;
-    dx * dx + dy * dy <= radius * radius
+) -> f32 {
+    let cx = (left + right) * 0.5;
+    let cy = (top + bottom) * 0.5;
+    let hx = (right - left) * 0.5 - radius;
+    let hy = (bottom - top) * 0.5 - radius;
+    let qx = (px - cx).abs() - hx;
+    let qy = (py - cy).abs() - hy;
+    let outside = (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt();
+    outside + qx.max(qy).min(0.0) - radius
 }

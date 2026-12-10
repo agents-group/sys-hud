@@ -25,8 +25,9 @@ const DISK_ROW_PITCH: f32 = 18.0;
 const DISK_CHART_TOP: f32 = 92.0;
 const DISK_CHART_H: f32 = 82.0;
 const GROUP_GAP: f32 = 9.0;
-const CARD_INSET: f32 = 8.0;
-const CARD_RADIUS: f32 = 16.0;
+const CARD_INSET: f32 = 2.5;
+const CARD_RADIUS: f32 = 26.0;
+pub const WINDOW_RADIUS: f32 = 26.0;
 
 const F_TITLE: f32 = 11.5;
 const F_VALUE: f32 = 25.3;
@@ -71,7 +72,6 @@ pub enum Action {
     Close,
     Quit,
     ResetPosition,
-    ToggleAdjust,
 }
 
 #[derive(Default)]
@@ -104,10 +104,10 @@ pub fn draw(
     history: &DiskHistory,
     icons: &mut Icons,
     chart: &mut ChartView,
-    adjusting: bool,
     toast: Option<&str>,
 ) -> PanelResult {
     let mut result = PanelResult::default();
+    let mut tooltip: Option<(Pos2, String)> = None;
     egui::CentralPanel::default()
         .frame(egui::Frame::NONE)
         .show(ctx, |ui| {
@@ -115,10 +115,40 @@ pub fn draw(
             let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(MAIN_W, MAIN_H));
             draw_background(&painter, screen);
             draw_header(ui, &painter, &mut result);
-            draw_pane(ui, &painter, cfg, adjusting, toast, &mut result);
+            draw_pane(ui, &painter, cfg, toast, &mut result, &mut tooltip);
             draw_dashboard(ui, ctx, &painter, metrics, history, icons, chart);
+            if let Some((pos, text)) = &tooltip {
+                draw_tooltip(&painter, *pos, text);
+            }
         });
     result
+}
+
+fn draw_tooltip(painter: &Painter, anchor: Pos2, message: &str) {
+    let galley = painter.layout(
+        message.to_owned(),
+        FontId::proportional(11.0),
+        PANE_LABEL,
+        268.0,
+    );
+    let padding = Vec2::new(10.0, 8.0);
+    let size = galley.size() + padding * 2.0;
+    let mut origin = Pos2::new(anchor.x + 16.0, anchor.y + 18.0);
+    if origin.x + size.x > MAIN_W - 10.0 {
+        origin.x = MAIN_W - 10.0 - size.x;
+    }
+    if origin.y + size.y > MAIN_H - 10.0 {
+        origin.y = anchor.y - size.y - 10.0;
+    }
+    let rect = Rect::from_min_size(origin, size);
+    painter.rect_filled(rect, egui::CornerRadius::same(8), rgba(19, 24, 33, 250));
+    painter.rect_stroke(
+        rect,
+        egui::CornerRadius::same(8),
+        Stroke::new(1.0, rgba(176, 194, 226, 46)),
+        egui::StrokeKind::Inside,
+    );
+    painter.galley(rect.min + padding, galley, PANE_LABEL);
 }
 
 fn rgba(r: u8, g: u8, b: u8, a: u8) -> Color32 {
@@ -204,21 +234,12 @@ fn dashed_h(painter: &Painter, left: f32, right: f32, y: f32, color: Color32) {
 
 fn draw_background(painter: &Painter, screen: Rect) {
     let card = screen.shrink(CARD_INSET);
-    for index in (1..=8).rev() {
-        let halo = card.expand(index as f32 * 0.9);
-        let alpha = (4.0 + 10.0 * (1.0 - index as f32 / 8.0)).round() as u8;
-        painter.rect_filled(
-            halo,
-            egui::CornerRadius::same((CARD_RADIUS + index as f32 * 0.4) as u8),
-            Color32::from_rgba_unmultiplied(0, 0, 0, alpha),
-        );
-    }
     hud::gradient_rrect(
         painter,
         card,
         CARD_RADIUS,
-        rgba(24, 29, 39, 248),
-        rgba(12, 15, 21, 252),
+        rgba(24, 29, 39, 246),
+        rgba(12, 15, 21, 250),
         false,
     );
     let clipped = painter.with_clip_rect(card);
@@ -341,7 +362,6 @@ fn pane_label(painter: &Painter, x: f32, y: f32, value: &str) {
 #[derive(Clone, Copy, PartialEq)]
 enum ButtonKind {
     Normal,
-    Active,
     Danger,
 }
 
@@ -361,12 +381,6 @@ fn pane_button(
             rgba(255, 255, 255, 14),
             PANE_LABEL,
             rgba(255, 255, 255, 28),
-        ),
-        ButtonKind::Active => (
-            rgba(52, 211, 153, 130),
-            rgba(52, 211, 153, 30),
-            Color32::from_rgb(169, 240, 213),
-            rgba(52, 211, 153, 48),
         ),
         ButtonKind::Danger => (
             rgba(239, 68, 68, 70),
@@ -400,9 +414,22 @@ fn pane_button(
     response.clicked()
 }
 
-fn pane_switch(ui: &mut egui::Ui, painter: &Painter, rect: Rect, on: bool) -> bool {
+fn pane_switch(
+    ui: &mut egui::Ui,
+    painter: &Painter,
+    rect: Rect,
+    on: bool,
+    tip: &str,
+    tooltip: &mut Option<(Pos2, String)>,
+) -> bool {
     let id = ui.id().with(("pane-switch", rect.left() as i32, rect.top() as i32));
     let response = ui.interact(rect, id, Sense::click());
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+        if let Some(pos) = response.hover_pos() {
+            *tooltip = Some((pos, tip.to_owned()));
+        }
+    }
     let track = Rect::from_min_size(
         Pos2::new(rect.left() + 0.5, rect.top() + 0.5),
         Vec2::new(rect.width() - 1.0, rect.height() - 1.0),
@@ -567,9 +594,9 @@ fn draw_pane(
     ui: &mut egui::Ui,
     painter: &Painter,
     cfg: &mut Config,
-    adjusting: bool,
     toast: Option<&str>,
     result: &mut PanelResult,
+    tooltip: &mut Option<(Pos2, String)>,
 ) {
     let x = PANE_X;
     let w = PANE_W;
@@ -644,7 +671,7 @@ fn draw_pane(
     }
 
     let g2 = g1 + 172.0 + GROUP_GAP;
-    let g2_h = if cfg.passthrough { 190.0 } else { 146.0 };
+    let g2_h = 146.0;
     pane_group(
         painter,
         Rect::from_min_size(Pos2::new(x, g2), Vec2::new(w, g2_h)),
@@ -654,38 +681,26 @@ fn draw_pane(
     if pane_switch(
         ui,
         painter,
-        Rect::from_min_size(Pos2::new(x + 219.0, g2 + 43.0), Vec2::new(36.0, 20.0)),
+        Rect::from_min_size(Pos2::new(x + 219.0, g2 + 29.0), Vec2::new(36.0, 20.0)),
         cfg.passthrough,
+        "开启后悬浮窗不拦截鼠标，鼠标移入时会临时透明；\n需要调整设置时从右下角托盘图标进入。",
+        tooltip,
     ) {
         cfg.passthrough = !cfg.passthrough;
         result.changed = true;
     }
-    if cfg.passthrough {
-        let kind = if adjusting {
-            ButtonKind::Active
-        } else {
-            ButtonKind::Normal
-        };
-        if pane_button(
-            ui,
-            painter,
-            Rect::from_min_size(Pos2::new(x + 13.0, g2 + 78.0), Vec2::new(72.0, 28.0)),
-            if adjusting { "完成调整" } else { "调整位置" },
-            kind,
-        ) {
-            result.actions.push(Action::ToggleAdjust);
-        }
-    }
-    let row = g2 + if cfg.passthrough { 120.0 } else { 78.0 };
+    let row = g2 + 78.0;
     pane_label(painter, x + 13.0, row, "始终置顶");
     if pane_switch(
         ui,
         painter,
         Rect::from_min_size(
-            Pos2::new(x + 219.0, row + 3.5),
+            Pos2::new(x + 219.0, row - 10.0),
             Vec2::new(36.0, 20.0),
         ),
         cfg.always_on_top,
+        "让悬浮窗始终显示在其它窗口的最上层。",
+        tooltip,
     ) {
         cfg.always_on_top = !cfg.always_on_top;
         result.changed = true;
@@ -695,10 +710,12 @@ fn draw_pane(
         ui,
         painter,
         Rect::from_min_size(
-            Pos2::new(x + 219.0, row + 41.5),
+            Pos2::new(x + 219.0, row + 28.0),
             Vec2::new(36.0, 20.0),
         ),
         cfg.autostart,
+        "开机时自动启动 SysHUD。",
+        tooltip,
     ) {
         cfg.autostart = !cfg.autostart;
         result.changed = true;
@@ -707,14 +724,14 @@ fn draw_pane(
     let g3 = g2 + g2_h + GROUP_GAP;
     pane_group(
         painter,
-        Rect::from_min_size(Pos2::new(x, g3), Vec2::new(w, 56.0)),
+        Rect::from_min_size(Pos2::new(x, g3), Vec2::new(w, 64.0)),
     );
     pane_group_title(painter, x + 13.0, g3 + 17.5, "窗口");
-    pane_label(painter, x + 13.0, g3 + 38.0, "位置");
+    pane_label(painter, x + 13.0, g3 + 39.0, "位置");
     if pane_button(
         ui,
         painter,
-        Rect::from_min_size(Pos2::new(x + 183.0, g3 + 26.0), Vec2::new(72.0, 28.0)),
+        Rect::from_min_size(Pos2::new(x + 183.0, g3 + 25.0), Vec2::new(72.0, 28.0)),
         "重置位置",
         ButtonKind::Normal,
     ) {

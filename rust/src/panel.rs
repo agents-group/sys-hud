@@ -1123,7 +1123,7 @@ fn draw_metric_caption(painter: &Painter, rect: Rect, kind: &str, metrics: Optio
                 free as f64 / 1024.0 / 1024.0 / 1024.0,
                 metrics.mem_total as f64 / 1024.0 / 1024.0 / 1024.0
             );
-            let right = metrics
+            let hardware = metrics
                 .mem_hw
                 .as_ref()
                 .map(|hw| {
@@ -1143,7 +1143,7 @@ fn draw_metric_caption(painter: &Painter, rect: Rect, kind: &str, metrics: Optio
                     }
                 })
                 .unwrap_or_default();
-            pair(painter, rect, pad, &left, &right);
+            pair(painter, rect, pad, &hardware, &left);
         }
     }
 }

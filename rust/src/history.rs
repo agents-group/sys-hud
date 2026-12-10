@@ -165,6 +165,13 @@ impl DiskHistory {
             .collect()
     }
 
+    pub fn load_at(&self, disk: &str, ts: i64) -> Option<f32> {
+        self.buckets
+            .get(&ts)
+            .and_then(|entry| entry.get(disk))
+            .map(|item| item.l)
+    }
+
     pub fn series(&self) -> Vec<HistoryPoint> {
         self.timeline()
             .into_iter()

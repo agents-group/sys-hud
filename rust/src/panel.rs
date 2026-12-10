@@ -126,6 +126,17 @@ fn rgba(r: u8, g: u8, b: u8, a: u8) -> Color32 {
     Color32::from_rgba_premultiplied(mul(r), mul(g), mul(b), a)
 }
 
+fn fade(color: Color32, factor: f32) -> Color32 {
+    let factor = factor.clamp(0.0, 1.0);
+    let scale = |value: u8| (value as f32 * factor).round() as u8;
+    Color32::from_rgba_premultiplied(
+        scale(color.r()),
+        scale(color.g()),
+        scale(color.b()),
+        scale(color.a()),
+    )
+}
+
 fn lighten(color: Color32, factor: f32) -> Color32 {
     let t = (factor - 1.0).clamp(0.0, 1.0);
     let mix = |value: u8| -> u8 {
@@ -1195,6 +1206,24 @@ fn draw_disk_card(
     let inner = rect.width() - pad * 2.0;
     let gap = 16.0;
     let col_w = (inner - gap) / 2.0;
+    let row_rect = |index: usize| {
+        let col = index % 2;
+        let row = index / 2;
+        Rect::from_min_size(
+            Pos2::new(
+                rect.left() + pad + col as f32 * (col_w + gap),
+                rect.top() + DISK_ROWS_TOP + row as f32 * DISK_ROW_PITCH,
+            ),
+            Vec2::new(col_w, DISK_ROW_PITCH),
+        )
+    };
+    let row_hover = ui.ctx().pointer_hover_pos().and_then(|pointer| {
+        names
+            .iter()
+            .enumerate()
+            .find(|(index, _)| row_rect(*index).contains(pointer))
+            .map(|(index, _)| index)
+    });
     if names.is_empty() {
         text(
             painter,
@@ -1205,19 +1234,34 @@ fn draw_disk_card(
             rgba(255, 255, 255, 60),
         );
     }
+
+    let chart = Rect::from_min_size(
+        Pos2::new(rect.left() + pad, rect.top() + DISK_CHART_TOP),
+        Vec2::new(inner, DISK_CHART_H),
+    );
+    let line_hover = draw_chart(ui, painter, chart, &names, history, &series, view, row_hover);
+    let focus = row_hover.or(line_hover);
+
     for (index, name) in names.iter().enumerate() {
         let col = index % 2;
         let row = index / 2;
         let x = rect.left() + pad + col as f32 * (col_w + gap);
         let y = rect.top() + DISK_ROWS_TOP + row as f32 * DISK_ROW_PITCH;
         let color = DISK_COLORS[index % DISK_COLORS.len()];
+        let dim = |color: Color32| {
+            if focus.is_some_and(|target| target != index) {
+                fade(color, 0.3)
+            } else {
+                color
+            }
+        };
         bold_text(
             painter,
             Pos2::new(x, y + 8.0),
             Align2::LEFT_CENTER,
             name,
             F_PILL,
-            lighten(color, 1.25),
+            dim(lighten(color, 1.25)),
         );
         if let Some(disk) = by_name(name) {
             let used = Metrics::disk_used_pct(disk);
@@ -1226,14 +1270,18 @@ fn draw_disk_card(
                 Pos2::new(x + 19.0, y + 5.5),
                 Vec2::new((col_w * 0.32).max(48.0), 5.0),
             );
-            painter.rect_filled(bar, egui::CornerRadius::same(3), rgba(255, 255, 255, 20));
+            painter.rect_filled(
+                bar,
+                egui::CornerRadius::same(3),
+                dim(rgba(255, 255, 255, 20)),
+            );
             if used > 0.0 {
                 let (c1, c2, _) = state.colors();
                 let fill = Rect::from_min_size(
                     bar.min,
                     Vec2::new((bar.width() * used / 100.0).max(1.5), bar.height()),
                 );
-                hud::gradient_rrect(painter, fill, 2.5, c1, c2, true);
+                hud::gradient_rrect(painter, fill, 2.5, dim(c1), dim(c2), true);
             }
             text(
                 painter,
@@ -1241,7 +1289,7 @@ fn draw_disk_card(
                 Align2::LEFT_CENTER,
                 &format!("{used:.0}%"),
                 F_CAPTION,
-                state.tone(),
+                dim(state.tone()),
             );
             text(
                 painter,
@@ -1253,7 +1301,7 @@ fn draw_disk_card(
                     disk.total / 1024 / 1024 / 1024
                 ),
                 F_CAPTION,
-                DIM,
+                dim(DIM),
             );
             let load = theme::clamp_pct(disk.load);
             text(
@@ -1262,11 +1310,11 @@ fn draw_disk_card(
                 Align2::RIGHT_CENTER,
                 &format!("负载 {load:.0}%"),
                 F_CAPTION,
-                if load >= 60.0 {
+                dim(if load >= 60.0 {
                     theme::state_for("disk", load).tone()
                 } else {
                     Color32::from_rgb(113, 124, 143)
-                },
+                }),
             );
         } else {
             text(
@@ -1275,16 +1323,10 @@ fn draw_disk_card(
                 Align2::LEFT_CENTER,
                 "无容量数据",
                 F_CAPTION,
-                DIM,
+                dim(DIM),
             );
         }
     }
-
-    let chart = Rect::from_min_size(
-        Pos2::new(rect.left() + pad, rect.top() + DISK_CHART_TOP),
-        Vec2::new(inner, DISK_CHART_H),
-    );
-    draw_chart(ui, painter, chart, &names, history, &series, view);
 
     let peaks = history.peaks(3, 80.0);
     draw_peaks(painter, rect, pad, &peaks, icons, ctx);
@@ -1298,7 +1340,8 @@ fn draw_chart(
     history: &DiskHistory,
     series: &[HistoryPoint],
     view: &mut ChartView,
-) {
+    row_focus: Option<usize>,
+) -> Option<usize> {
     painter.line_segment(
         [
             Pos2::new(chart.left(), chart.bottom()),
@@ -1336,7 +1379,7 @@ fn draw_chart(
     let count = series.len();
     if count == 0 {
         draw_axis(painter, chart, series, 0.0, 1.0);
-        return;
+        return None;
     }
 
     let filled_indices: Vec<usize> = series
@@ -1376,7 +1419,7 @@ fn draw_chart(
             }
         }
         draw_axis(painter, chart, series, start, visible);
-        return;
+        return None;
     }
 
     view.zoom = view.zoom.clamp(1.0, CHART_MAX_ZOOM);
@@ -1439,32 +1482,48 @@ fn draw_chart(
     let visible_end = ((end.ceil() as usize).max(visible_start + 1)).min(count);
     if names.is_empty() {
         draw_axis(painter, chart, series, start, visible);
-        return;
+        return None;
     }
+
+    let hovered = if row_focus.is_some() || response.dragged() {
+        None
+    } else {
+        response
+            .hover_pos()
+            .and_then(|pointer| {
+                chart_line_hover(chart, pointer, names, history, series, start, visible)
+            })
+    };
+    let focus = row_focus.or(hovered);
 
     let clipped = painter.with_clip_rect(chart);
     for (index, name) in names.iter().enumerate() {
         let rows = history.series_for(name);
         let color = DISK_COLORS[index % DISK_COLORS.len()];
-        let stroke = Stroke::new(1.5, rgba(color.r(), color.g(), color.b(), 215));
+        let (width, alpha) = match focus {
+            Some(target) if target == index => (3.0, 255),
+            Some(_) => (1.1, 50),
+            None => (1.5, 215),
+        };
+        let stroke = Stroke::new(width, rgba(color.r(), color.g(), color.b(), alpha));
         let mut points: Vec<Pos2> = Vec::new();
         for row_index in visible_start..visible_end {
             let Some(row) = rows.get(row_index) else { break };
             let Some(load) = row.load else {
-                flush_segment(&clipped, &points, stroke, color);
+                flush_segment(&clipped, &points, stroke);
                 points.clear();
                 continue;
             };
             let x = chart.left() + (row_index as f32 + 0.5 - start) / visible * chart.width();
             if x < chart.left() - 2.0 || x > chart.right() + 2.0 {
-                flush_segment(&clipped, &points, stroke, color);
+                flush_segment(&clipped, &points, stroke);
                 points.clear();
                 continue;
             }
             let y = chart.bottom() - chart.height() * theme::clamp_pct(load) / 100.0;
             points.push(Pos2::new(x, y));
         }
-        flush_segment(&clipped, &points, stroke, color);
+        flush_segment(&clipped, &points, stroke);
     }
 
     if series.len() > 1 {
@@ -1487,14 +1546,61 @@ fn draw_chart(
     }
 
     draw_axis(painter, chart, series, start, visible);
+    hovered
 }
 
-fn flush_segment(painter: &Painter, points: &[Pos2], stroke: Stroke, color: Color32) {
+fn flush_segment(painter: &Painter, points: &[Pos2], stroke: Stroke) {
     if points.len() > 1 {
         painter.add(egui::Shape::line(points.to_vec(), stroke));
     } else if let Some(point) = points.first() {
-        painter.circle_filled(*point, 1.4, rgba(color.r(), color.g(), color.b(), 220));
+        painter.circle_filled(*point, 1.4, stroke.color);
     }
+}
+
+fn chart_line_hover(
+    chart: Rect,
+    pointer: Pos2,
+    names: &[String],
+    history: &DiskHistory,
+    series: &[HistoryPoint],
+    start: f32,
+    visible: f32,
+) -> Option<usize> {
+    if pointer.x < chart.left()
+        || pointer.x > chart.right()
+        || pointer.y < chart.top() - 8.0
+        || pointer.y > chart.bottom() + 8.0
+    {
+        return None;
+    }
+    let position =
+        start + (pointer.x - chart.left()) / chart.width().max(1.0) * visible - 0.5;
+    let lower = position.floor().max(0.0) as usize;
+    let frac = (position - lower as f32).clamp(0.0, 1.0);
+    let mut best: Option<(usize, f32)> = None;
+    for (index, name) in names.iter().enumerate() {
+        let left = series
+            .get(lower)
+            .and_then(|row| history.load_at(name, row.ts));
+        let right = series
+            .get(lower + 1)
+            .and_then(|row| history.load_at(name, row.ts));
+        let load = match (left, right) {
+            (Some(left), Some(right)) => left + (right - left) * frac,
+            (Some(left), None) => left,
+            (None, Some(right)) => right,
+            (None, None) => continue,
+        };
+        if load.is_nan() {
+            continue;
+        }
+        let y = chart.bottom() - chart.height() * theme::clamp_pct(load) / 100.0;
+        let distance = (y - pointer.y).abs();
+        if distance <= 8.0 && best.map_or(true, |(_, closest)| distance < closest) {
+            best = Some((index, distance));
+        }
+    }
+    best.map(|(index, _)| index)
 }
 
 fn draw_axis(

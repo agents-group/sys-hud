@@ -42,7 +42,6 @@ const CHART_MAX_ZOOM: f32 = 16.0;
 
 const PANE_TITLE: Color32 = Color32::from_rgb(238, 243, 251);
 const PANE_LABEL: Color32 = Color32::from_rgb(219, 227, 240);
-const PANE_HINT: Color32 = Color32::from_rgb(111, 123, 144);
 const PANE_GROUP: Color32 = Color32::from_rgb(111, 123, 144);
 const PANE_LOGO: Color32 = Color32::from_rgb(131, 230, 197);
 const PANE_VERSION: Color32 = Color32::from_rgb(98, 109, 129);
@@ -235,7 +234,7 @@ fn draw_header(ui: &mut egui::Ui, painter: &Painter, result: &mut PanelResult) {
         painter,
         Pos2::new(104.0, 24.0),
         Align2::LEFT_CENTER,
-        "监控中心 · 悬浮窗设置与深度数据",
+        "监控中心",
         F_SUB,
         SUBTITLE,
     );
@@ -314,17 +313,6 @@ fn pane_label(painter: &Painter, x: f32, y: f32, value: &str) {
         value,
         12.0,
         PANE_LABEL,
-    );
-}
-
-fn pane_hint(painter: &Painter, x: f32, y: f32, value: &str) {
-    text(
-        painter,
-        Pos2::new(x, y),
-        Align2::LEFT_CENTER,
-        value,
-        10.0,
-        PANE_HINT,
     );
 }
 
@@ -577,24 +565,23 @@ fn draw_pane(
     let g1 = top + 27.0;
     pane_group(
         painter,
-        Rect::from_min_size(Pos2::new(x, g1), Vec2::new(w, 202.0)),
+        Rect::from_min_size(Pos2::new(x, g1), Vec2::new(w, 172.0)),
     );
     pane_group_title(painter, x + 13.0, g1 + 17.5, "显示");
-    pane_label(painter, x + 13.0, g1 + 35.5, "刷新频率");
-    pane_hint(painter, x + 13.0, g1 + 51.5, "数据采集间隔，越短越实时");
+    pane_label(painter, x + 13.0, g1 + 38.0, "刷新频率");
     if let Some(value) = pane_segmented(
         ui,
         painter,
-        Rect::from_min_size(Pos2::new(x + 13.0, g1 + 62.0), Vec2::new(242.0, 24.0)),
+        Rect::from_min_size(Pos2::new(x + 13.0, g1 + 50.0), Vec2::new(242.0, 24.0)),
         cfg.interval,
     ) {
         cfg.interval = value;
         result.changed = true;
     }
-    pane_label(painter, x + 13.0, g1 + 101.5, "整体透明度");
+    pane_label(painter, x + 13.0, g1 + 90.0, "整体透明度");
     text(
         painter,
-        Pos2::new(x + 255.0, g1 + 101.5),
+        Pos2::new(x + 255.0, g1 + 90.0),
         Align2::RIGHT_CENTER,
         &format!("{:.0}%", cfg.opacity * 100.0),
         11.0,
@@ -603,7 +590,7 @@ fn draw_pane(
     if let Some(value) = pane_slider(
         ui,
         painter,
-        Rect::from_min_size(Pos2::new(x + 13.0, g1 + 111.0), Vec2::new(242.0, 16.0)),
+        Rect::from_min_size(Pos2::new(x + 13.0, g1 + 101.0), Vec2::new(242.0, 16.0)),
         cfg.opacity * 100.0,
         50.0,
         100.0,
@@ -612,10 +599,10 @@ fn draw_pane(
         cfg.opacity = value / 100.0;
         result.changed = true;
     }
-    pane_label(painter, x + 13.0, g1 + 146.5, "悬停透明度");
+    pane_label(painter, x + 13.0, g1 + 133.0, "悬停透明度");
     text(
         painter,
-        Pos2::new(x + 255.0, g1 + 146.5),
+        Pos2::new(x + 255.0, g1 + 133.0),
         Align2::RIGHT_CENTER,
         &format!("{:.0}%", cfg.hover_opacity * 100.0),
         11.0,
@@ -624,7 +611,7 @@ fn draw_pane(
     if let Some(value) = pane_slider(
         ui,
         painter,
-        Rect::from_min_size(Pos2::new(x + 13.0, g1 + 156.0), Vec2::new(242.0, 16.0)),
+        Rect::from_min_size(Pos2::new(x + 13.0, g1 + 144.0), Vec2::new(242.0, 16.0)),
         cfg.hover_opacity * 100.0,
         4.0,
         60.0,
@@ -633,29 +620,15 @@ fn draw_pane(
         cfg.hover_opacity = value / 100.0;
         result.changed = true;
     }
-    pane_hint(
-        painter,
-        x + 13.0,
-        g1 + 180.5,
-        "穿透模式下鼠标悬停时淡出到该透明度",
-    );
 
-    let g2 = g1 + 202.0 + GROUP_GAP;
-    let g2_h = if cfg.passthrough { 211.0 } else { 177.0 };
-    let shift = if cfg.passthrough { 0.0 } else { -34.0 };
+    let g2 = g1 + 172.0 + GROUP_GAP;
+    let g2_h = if cfg.passthrough { 190.0 } else { 146.0 };
     pane_group(
         painter,
         Rect::from_min_size(Pos2::new(x, g2), Vec2::new(w, g2_h)),
     );
     pane_group_title(painter, x + 13.0, g2 + 17.5, "行为");
-    pane_label(painter, x + 13.0, g2 + 39.5, "穿透模式");
-    pane_hint(
-        painter,
-        x + 13.0,
-        g2 + 55.5,
-        "鼠标完全穿透，点击直达后方窗口；悬停自动",
-    );
-    pane_hint(painter, x + 13.0, g2 + 68.5, "淡化");
+    pane_label(painter, x + 13.0, g2 + 39.0, "穿透模式");
     if pane_switch(
         ui,
         painter,
@@ -674,35 +647,20 @@ fn draw_pane(
         if pane_button(
             ui,
             painter,
-            Rect::from_min_size(Pos2::new(x + 13.0, g2 + 86.0), Vec2::new(72.0, 28.0)),
+            Rect::from_min_size(Pos2::new(x + 13.0, g2 + 78.0), Vec2::new(72.0, 28.0)),
             if adjusting { "完成调整" } else { "调整位置" },
             kind,
         ) {
             result.actions.push(Action::ToggleAdjust);
         }
-        pane_hint(
-            painter,
-            x + 93.0,
-            g2 + 100.0,
-            if adjusting {
-                "拖动后点此恢复穿透"
-            } else {
-                "临时关闭穿透后拖动"
-            },
-        );
     }
-    pane_label(painter, x + 13.0, g2 + 118.0 + shift, "始终置顶");
-    pane_hint(
-        painter,
-        x + 13.0,
-        g2 + 134.0 + shift,
-        "悬浮窗保持在其他窗口之上",
-    );
+    let row = g2 + if cfg.passthrough { 120.0 } else { 78.0 };
+    pane_label(painter, x + 13.0, row, "始终置顶");
     if pane_switch(
         ui,
         painter,
         Rect::from_min_size(
-            Pos2::new(x + 219.0, g2 + 115.5 + shift),
+            Pos2::new(x + 219.0, row + 3.5),
             Vec2::new(36.0, 20.0),
         ),
         cfg.always_on_top,
@@ -710,18 +668,12 @@ fn draw_pane(
         cfg.always_on_top = !cfg.always_on_top;
         result.changed = true;
     }
-    pane_label(painter, x + 13.0, g2 + 151.0 + shift, "开机自启");
-    pane_hint(
-        painter,
-        x + 13.0,
-        g2 + 167.0 + shift,
-        "登录 Windows 后自动启动悬浮窗",
-    );
+    pane_label(painter, x + 13.0, row + 38.0, "开机自启");
     if pane_switch(
         ui,
         painter,
         Rect::from_min_size(
-            Pos2::new(x + 219.0, g2 + 148.5 + shift),
+            Pos2::new(x + 219.0, row + 41.5),
             Vec2::new(36.0, 20.0),
         ),
         cfg.autostart,
@@ -733,29 +685,19 @@ fn draw_pane(
     let g3 = g2 + g2_h + GROUP_GAP;
     pane_group(
         painter,
-        Rect::from_min_size(Pos2::new(x, g3), Vec2::new(w, 77.0)),
+        Rect::from_min_size(Pos2::new(x, g3), Vec2::new(w, 56.0)),
     );
     pane_group_title(painter, x + 13.0, g3 + 17.5, "窗口");
-    pane_label(painter, x + 13.0, g3 + 39.5, "位置");
-    pane_hint(painter, x + 13.0, g3 + 55.5, "找不到悬浮窗时，可恢复默认位置");
+    pane_label(painter, x + 13.0, g3 + 38.0, "位置");
     if pane_button(
         ui,
         painter,
-        Rect::from_min_size(Pos2::new(x + 183.0, g3 + 33.0), Vec2::new(72.0, 28.0)),
+        Rect::from_min_size(Pos2::new(x + 183.0, g3 + 26.0), Vec2::new(72.0, 28.0)),
         "重置位置",
         ButtonKind::Normal,
     ) {
         result.actions.push(Action::ResetPosition);
     }
-
-    let tip_y = g3 + 77.0 + GROUP_GAP;
-    pane_hint(
-        painter,
-        x,
-        tip_y + 6.5,
-        "穿透模式下无法拖动窗口：请通过任务栏右下角的托盘图标",
-    );
-    pane_hint(painter, x, tip_y + 19.5, "重新打开本面板。");
 
     let footer = top + 598.0;
     text(
@@ -820,7 +762,7 @@ fn draw_dashboard(
         painter,
         Pos2::new(DASH_X + 74.0, BODY_TOP + 11.5),
         Align2::LEFT_CENTER,
-        "CPU / GPU / 内存 Top 10 · 磁盘 7 天",
+        "Top 10 · 磁盘历史",
         F_CAPTION,
         HEAD_HINT,
     );
@@ -1009,28 +951,6 @@ fn draw_metric_card(
             &elide(painter, &name, F_APP, name_w),
             F_APP,
             APP_TEXT,
-        );
-    }
-    if items.len() < 10 {
-        let note_top = row_top + items.len() as f32 * 21.0 + 3.0;
-        dashed_h(
-            painter,
-            rect.left() + pad,
-            rect.right() - pad,
-            note_top,
-            rgba(255, 255, 255, 14),
-        );
-        text(
-            painter,
-            Pos2::new(rect.left() + pad, note_top + 12.0),
-            Align2::LEFT_CENTER,
-            if kind == "gpu" {
-                "其余进程无 GPU 活动"
-            } else {
-                "其余进程低于显示阈值"
-            },
-            F_CAPTION,
-            rgba(255, 255, 255, 55),
         );
     }
 }
@@ -1455,19 +1375,6 @@ fn draw_chart(
                 painter.circle_filled(Pos2::new(x, y), 2.4, rgba(251, 113, 133, 210));
             }
         }
-        let hint = if filled == 0 {
-            "暂无历史数据 · 30 分钟一个采样点 · 滚轮缩放 / 左键拖动"
-        } else {
-            "1 个采样点 · 继续运行后曲线会自动铺满"
-        };
-        text(
-            painter,
-            Pos2::new(chart.left() + 6.0, chart.top() + 8.0),
-            Align2::LEFT_CENTER,
-            hint,
-            F_CAPTION,
-            rgba(255, 255, 255, 92),
-        );
         draw_axis(painter, chart, series, start, visible);
         return;
     }
@@ -1530,24 +1437,6 @@ fn draw_chart(
     let end = start + visible;
     let visible_start = start.floor().max(0.0) as usize;
     let visible_end = ((end.ceil() as usize).max(visible_start + 1)).min(count);
-    let hint = if filled == 0 {
-        "暂无历史数据 · 30 分钟一个采样点 · 滚轮缩放 / 左键拖动".to_string()
-    } else if filled < 12 {
-        format!("积累中 · {filled} 个采样点 · 滚轮缩放 / 左键拖动")
-    } else if view.zoom > 1.02 {
-        format!("{:.1}x · 滚轮缩放 / 左键拖动", view.zoom)
-    } else {
-        "滚轮缩放 / 左键拖动".to_string()
-    };
-    text(
-        painter,
-        Pos2::new(chart.left() + 6.0, chart.top() + 8.0),
-        Align2::LEFT_CENTER,
-        &hint,
-        F_CAPTION,
-        rgba(255, 255, 255, if filled == 0 { 92 } else { 64 }),
-    );
-
     if names.is_empty() {
         draw_axis(painter, chart, series, start, visible);
         return;
@@ -1674,14 +1563,6 @@ fn draw_peaks(
         "高负载归因",
         F_CAPTION,
         Color32::from_rgb(150, 160, 178),
-    );
-    text(
-        painter,
-        Pos2::new(rect.left() + pad + 64.0, label_top + 7.0),
-        Align2::LEFT_CENTER,
-        "峰值时进程 IO 最高 + 盘读写队列 · ≥80%",
-        F_CAPTION,
-        rgba(83, 94, 113, 255),
     );
     let visible: Vec<&HistoryPoint> = peaks.iter().filter(|row| row.load.is_some()).collect();
     if visible.is_empty() {

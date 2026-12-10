@@ -1,5 +1,5 @@
 use crate::config::{Config, INTERVALS};
-use crate::history::{DiskHistory, HistoryPoint, BUCKET_SEC};
+use crate::history::{DiskHistory, HistoryPoint, BUCKET_SEC, RECENT_SEC};
 use crate::hud::{self, draw_app_icon, elide, text};
 use crate::icons::Icons;
 use crate::model::{AppEntry, Metrics};
@@ -38,7 +38,8 @@ const F_PILL: f32 = 9.9;
 const F_LOGO: f32 = 10.9;
 const F_SUB: f32 = 11.2;
 const F_VERSION: f32 = 10.1;
-const CHART_MAX_ZOOM: f32 = 16.0;
+const CHART_MAX_ZOOM: f32 = 512.0;
+const RECENT_VIEW_SEC: f32 = 1800.0;
 
 const PANE_TITLE: Color32 = Color32::from_rgb(238, 243, 251);
 const PANE_LABEL: Color32 = Color32::from_rgb(219, 227, 240);
@@ -81,6 +82,7 @@ pub struct PanelResult {
 pub struct ChartView {
     zoom: f32,
     offset: f32,
+    initialized: bool,
 }
 
 impl Default for ChartView {
@@ -88,6 +90,7 @@ impl Default for ChartView {
         Self {
             zoom: 1.0,
             offset: 0.0,
+            initialized: false,
         }
     }
 }
@@ -1158,20 +1161,11 @@ fn draw_disk_card(
         CARD_TITLE,
     );
 
-    let series = history.series();
-    let filled = series.iter().filter(|row| row.load.is_some()).count();
-    let first = series.iter().find(|row| row.load.is_some());
-    let last = series.iter().rev().find(|row| row.load.is_some());
+    let (filled, first, last, peak) = history.stats();
     let span = match (first, last) {
-        (Some(first), Some(last)) => {
-            ((last.ts - first.ts).max(0) as f32 / 3600.0 + 0.5).max(0.0)
-        }
+        (Some(first), Some(last)) => ((last - first).max(0) as f32 / 3600.0 + 0.5).max(0.0),
         _ => 0.0,
     };
-    let peak = series
-        .iter()
-        .filter_map(|row| row.load)
-        .fold(0.0f32, f32::max);
     let summary = if filled == 0 {
         "开始记录中".to_string()
     } else if span < 0.2 {
@@ -1239,7 +1233,7 @@ fn draw_disk_card(
         Pos2::new(rect.left() + pad, rect.top() + DISK_CHART_TOP),
         Vec2::new(inner, DISK_CHART_H),
     );
-    let line_hover = draw_chart(ui, painter, chart, &names, history, &series, view, row_hover);
+    let line_hover = draw_chart(ui, painter, chart, &names, history, view, row_hover);
     let focus = row_hover.or(line_hover);
 
     for (index, name) in names.iter().enumerate() {
@@ -1338,7 +1332,6 @@ fn draw_chart(
     chart: Rect,
     names: &[String],
     history: &DiskHistory,
-    series: &[HistoryPoint],
     view: &mut ChartView,
     row_focus: Option<usize>,
 ) -> Option<usize> {
@@ -1376,60 +1369,53 @@ fn draw_chart(
         rgba(180, 105, 110, 150),
     );
 
-    let count = series.len();
-    if count == 0 {
-        draw_axis(painter, chart, series, 0.0, 1.0);
+    let timeline = history.timeline();
+    let (filled, first_ts, last_ts, _) = history.stats();
+    let (Some(first_ts), Some(last_ts)) = (first_ts, last_ts) else {
+        draw_axis(painter, chart, 0.0, 0.0, 0.0);
         return None;
-    }
-
-    let filled_indices: Vec<usize> = series
-        .iter()
-        .enumerate()
-        .filter_map(|(index, row)| row.load.map(|_| index))
-        .collect();
-    let filled = filled_indices.len();
-    let (data_first, data_last, data_len) = if filled == 0 {
-        (0usize, count - 1, count as f32)
-    } else {
-        let first = filled_indices[0];
-        let last = filled_indices[filled - 1];
-        (first, last, (last - first + 1) as f32)
     };
+    let first = first_ts as f64;
+    let last = last_ts as f64;
+    let span = (last - first).max(1.0);
 
     if filled <= 1 {
-        let (start, visible) = if let Some(index) = filled_indices.first().copied() {
-            let start = (index as f32 - 3.0).max(0.0);
-            (start, (count as f32 - start).max(1.0))
-        } else {
-            (0.0, count as f32)
-        };
-        if let Some(index) = filled_indices.first().copied() {
-            if let Some(load) = series.get(index).and_then(|row| row.load) {
-                let y = chart.bottom() - chart.height() * theme::clamp_pct(load) / 100.0;
-                dashed_h(
-                    painter,
-                    chart.left(),
-                    chart.right(),
-                    y,
-                    rgba(255, 255, 255, 58),
-                );
-                let x = chart.left()
-                    + (index as f32 + 0.5 - start) / visible * chart.width();
-                painter.circle_filled(Pos2::new(x, y), 2.4, rgba(251, 113, 133, 210));
-            }
+        if let Some(load) = names
+            .iter()
+            .find_map(|name| history.load_at(name, first_ts))
+        {
+            let y = chart.bottom() - chart.height() * theme::clamp_pct(load) / 100.0;
+            dashed_h(
+                painter,
+                chart.left(),
+                chart.right(),
+                y,
+                rgba(255, 255, 255, 58),
+            );
+            painter.circle_filled(
+                Pos2::new(chart.left(), y),
+                2.4,
+                rgba(251, 113, 133, 210),
+            );
         }
-        draw_axis(painter, chart, series, start, visible);
+        draw_axis(painter, chart, first, (first + last) * 0.5, last);
         return None;
     }
 
-    view.zoom = view.zoom.clamp(1.0, CHART_MAX_ZOOM);
-    let mut visible = (data_len / view.zoom).max(1.0).min(data_len);
-    let max_offset = (data_len - visible).max(0.0);
+    let min_window = 60.0_f64.min(span);
+    let max_zoom = ((span / min_window).min(CHART_MAX_ZOOM as f64)).max(1.0) as f32;
+    if !view.initialized {
+        view.initialized = true;
+        let target = (RECENT_VIEW_SEC as f64).min(span).max(min_window);
+        view.zoom = ((span / target).clamp(1.0, max_zoom as f64)) as f32;
+        view.offset = 0.0;
+    }
+    view.zoom = view.zoom.clamp(1.0, max_zoom);
+    let mut window = ((span / view.zoom as f64).clamp(min_window, span)) as f32;
+    let max_offset = ((span - window as f64).max(0.0)) as f32;
     view.offset = view.offset.clamp(0.0, max_offset);
-    let mut start = (data_last as f32 + 1.0 - visible - view.offset).clamp(
-        data_first as f32,
-        (data_last as f32 + 1.0 - visible).max(data_first as f32),
-    );
+    let mut start = window_start(first, last, window as f64, view.offset as f64);
+    let mut end = start + window as f64;
 
     let response = ui.interact(
         chart,
@@ -1440,48 +1426,44 @@ fn draw_chart(
         ui.ctx().set_cursor_icon(CursorIcon::Grab);
     }
     if response.dragged_by(PointerButton::Primary) {
-        let delta = response.drag_delta().x;
-        if delta.abs() > 0.01 && visible + 0.01 < data_len {
-            view.offset = (view.offset + delta / chart.width() * visible).clamp(0.0, max_offset);
-            start = (data_last as f32 + 1.0 - visible - view.offset).clamp(
-                data_first as f32,
-                (data_last as f32 + 1.0 - visible).max(data_first as f32),
-            );
+        let delta = response.drag_delta().x as f64;
+        if delta.abs() > 0.01 && window as f64 + 0.01 < span {
+            view.offset = ((view.offset as f64
+                + delta / chart.width() as f64 * window as f64)
+                .clamp(0.0, max_offset as f64)) as f32;
+            start = window_start(first, last, window as f64, view.offset as f64);
+            end = start + window as f64;
             ui.ctx().request_repaint();
         }
         ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
     }
     if response.hovered() {
         let scroll = ui.ctx().input(|input| input.raw_scroll_delta.y);
-        if scroll.abs() > 0.01 && data_len > 1.0 {
+        if scroll.abs() > 0.01 && span > min_window {
             let old_zoom = view.zoom;
-            let new_zoom = (old_zoom * (scroll * 0.0035).exp()).clamp(1.0, CHART_MAX_ZOOM);
+            let new_zoom = (old_zoom * (scroll * 0.0035).exp()).clamp(1.0, max_zoom);
             if (new_zoom - old_zoom).abs() > 0.001 {
                 let anchor = response
                     .hover_pos()
-                    .map(|pos| ((pos.x - chart.left()) / chart.width()).clamp(0.0, 1.0))
+                    .map(|pos| ((pos.x - chart.left()) / chart.width()).clamp(0.0, 1.0) as f64)
                     .unwrap_or(0.5);
-                let next_visible = (data_len / new_zoom).max(1.0).min(data_len);
-                let data_anchor = start + anchor * visible;
-                let next_start = (data_anchor - anchor * next_visible).clamp(
-                    data_first as f32,
-                    (data_last as f32 + 1.0 - next_visible).max(data_first as f32),
-                );
+                let next_window = (span / new_zoom as f64).clamp(min_window, span);
+                let data_anchor = start + anchor * window as f64;
+                let next_start = (data_anchor - anchor * next_window)
+                    .clamp(first, (last - next_window).max(first));
                 view.zoom = new_zoom;
-                view.offset = (data_last as f32 + 1.0 - next_visible - next_start)
-                    .clamp(0.0, (data_len - next_visible).max(0.0));
-                visible = next_visible;
+                view.offset = (last - next_window - next_start)
+                    .clamp(0.0, (span - next_window).max(0.0)) as f32;
+                window = next_window as f32;
                 start = next_start;
+                end = start + window as f64;
                 ui.ctx().request_repaint();
             }
         }
     }
 
-    let end = start + visible;
-    let visible_start = start.floor().max(0.0) as usize;
-    let visible_end = ((end.ceil() as usize).max(visible_start + 1)).min(count);
     if names.is_empty() {
-        draw_axis(painter, chart, series, start, visible);
+        draw_axis(painter, chart, start, start + window as f64 * 0.5, end);
         return None;
     }
 
@@ -1490,15 +1472,18 @@ fn draw_chart(
     } else {
         response
             .hover_pos()
-            .and_then(|pointer| {
-                chart_line_hover(chart, pointer, names, history, series, start, visible)
-            })
+            .and_then(|pointer| chart_line_hover(chart, pointer, names, history, &timeline, start, window))
     };
     let focus = row_focus.or(hovered);
 
+    let now = crate::history::now_secs() as i64;
+    let first_index = timeline.partition_point(|ts| (*ts as f64) < start - 2.0);
+    let last_index = timeline.partition_point(|ts| (*ts as f64) <= end + 2.0);
+    let visible_samples = last_index.saturating_sub(first_index);
+    let draw_dots = visible_samples <= 600;
+    let dot_radius = if visible_samples > 300 { 1.0 } else { 1.35 };
     let clipped = painter.with_clip_rect(chart);
     for (index, name) in names.iter().enumerate() {
-        let rows = history.series_for(name);
         let color = DISK_COLORS[index % DISK_COLORS.len()];
         let (width, alpha) = match focus {
             Some(target) if target == index => (3.0, 255),
@@ -1507,35 +1492,39 @@ fn draw_chart(
         };
         let stroke = Stroke::new(width, rgba(color.r(), color.g(), color.b(), alpha));
         let mut points: Vec<Pos2> = Vec::new();
-        for row_index in visible_start..visible_end {
-            let Some(row) = rows.get(row_index) else { break };
-            let Some(load) = row.load else {
+        let mut previous: Option<i64> = None;
+        for &ts in &timeline[first_index..last_index] {
+            if previous.is_some_and(|previous| gap_too_large(previous, ts, now)) {
                 flush_segment(&clipped, &points, stroke);
                 points.clear();
+            }
+            let Some(load) = history.load_at(name, ts) else {
+                flush_segment(&clipped, &points, stroke);
+                points.clear();
+                previous = None;
                 continue;
             };
-            let x = chart.left() + (row_index as f32 + 0.5 - start) / visible * chart.width();
-            if x < chart.left() - 2.0 || x > chart.right() + 2.0 {
-                flush_segment(&clipped, &points, stroke);
-                points.clear();
-                continue;
-            }
+            let x = chart.left()
+                + ((ts as f64 - start) / window as f64 * chart.width() as f64) as f32;
             let y = chart.bottom() - chart.height() * theme::clamp_pct(load) / 100.0;
             points.push(Pos2::new(x, y));
+            if draw_dots {
+                clipped.circle_filled(Pos2::new(x, y), dot_radius, stroke.color);
+            }
+            previous = Some(ts);
         }
         flush_segment(&clipped, &points, stroke);
     }
 
-    if series.len() > 1 {
-        let origin = series[0].ts as f64;
+    if timeline.len() > 1 {
         for peak in history.peaks(3, 80.0) {
-            let index = (peak.ts as f64 - origin) / BUCKET_SEC as f64;
-            let position = index as f32 + 0.5;
+            let position = peak.ts as f64;
             if position < start || position > end {
                 continue;
             }
             let Some(load) = peak.load else { continue };
-            let x = chart.left() + (position - start) / visible * chart.width();
+            let x = chart.left()
+                + ((position - start) / window as f64 * chart.width() as f64) as f32;
             let y = chart.bottom() - chart.height() * theme::clamp_pct(load) / 100.0;
             clipped.line_segment(
                 [Pos2::new(x, y), Pos2::new(x, chart.bottom())],
@@ -1545,8 +1534,22 @@ fn draw_chart(
         }
     }
 
-    draw_axis(painter, chart, series, start, visible);
+    draw_axis(painter, chart, start, start + window as f64 * 0.5, end);
     hovered
+}
+
+fn window_start(first: f64, last: f64, window: f64, offset: f64) -> f64 {
+    (last - window - offset).clamp(first, (last - window).max(first))
+}
+
+fn gap_too_large(previous: i64, current: i64, now: i64) -> bool {
+    let gap = current - previous;
+    let bucket_step = previous % BUCKET_SEC == 0 && current % BUCKET_SEC == 0;
+    if previous >= now - RECENT_SEC {
+        gap > 60 && !(bucket_step && gap <= BUCKET_SEC * 3 / 2)
+    } else {
+        gap > BUCKET_SEC * 3 / 2
+    }
 }
 
 fn flush_segment(painter: &Painter, points: &[Pos2], stroke: Stroke) {
@@ -1562,33 +1565,39 @@ fn chart_line_hover(
     pointer: Pos2,
     names: &[String],
     history: &DiskHistory,
-    series: &[HistoryPoint],
-    start: f32,
-    visible: f32,
+    timeline: &[i64],
+    start: f64,
+    window: f32,
 ) -> Option<usize> {
-    if pointer.x < chart.left()
+    if timeline.is_empty()
+        || pointer.x < chart.left()
         || pointer.x > chart.right()
         || pointer.y < chart.top() - 8.0
         || pointer.y > chart.bottom() + 8.0
     {
         return None;
     }
-    let position =
-        start + (pointer.x - chart.left()) / chart.width().max(1.0) * visible - 0.5;
-    let lower = position.floor().max(0.0) as usize;
-    let frac = (position - lower as f32).clamp(0.0, 1.0);
+    let time = start
+        + (pointer.x - chart.left()) as f64 / chart.width().max(1.0) as f64 * window as f64;
+    let right = timeline
+        .partition_point(|ts| (*ts as f64) <= time)
+        .min(timeline.len() - 1);
+    let left = right.saturating_sub(1);
+    let left_ts = timeline[left] as f64;
+    let right_ts = timeline[right] as f64;
+    let frac = if right_ts > left_ts {
+        ((time - left_ts) / (right_ts - left_ts)).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
     let mut best: Option<(usize, f32)> = None;
     for (index, name) in names.iter().enumerate() {
-        let left = series
-            .get(lower)
-            .and_then(|row| history.load_at(name, row.ts));
-        let right = series
-            .get(lower + 1)
-            .and_then(|row| history.load_at(name, row.ts));
-        let load = match (left, right) {
-            (Some(left), Some(right)) => left + (right - left) * frac,
-            (Some(left), None) => left,
-            (None, Some(right)) => right,
+        let a = history.load_at(name, timeline[left]);
+        let b = history.load_at(name, timeline[right]);
+        let load = match (a, b) {
+            (Some(a), Some(b)) => a + (b - a) * frac as f32,
+            (Some(a), None) => a,
+            (None, Some(b)) => b,
             (None, None) => continue,
         };
         if load.is_nan() {
@@ -1606,14 +1615,14 @@ fn chart_line_hover(
 fn draw_axis(
     painter: &Painter,
     chart: Rect,
-    series: &[HistoryPoint],
-    start: f32,
-    visible: f32,
+    start: f64,
+    middle: f64,
+    end: f64,
 ) {
     let labels = [
-        axis_label(timestamp_at(series, start)),
-        axis_label(timestamp_at(series, start + visible * 0.5)),
-        axis_label(timestamp_at(series, start + visible)),
+        axis_label(start.round() as i64),
+        axis_label(middle.round() as i64),
+        axis_label(end.round() as i64),
     ];
     for (index, label) in labels.iter().enumerate() {
         let x = chart.left() + chart.width() * index as f32 * 0.5;
@@ -1627,13 +1636,6 @@ fn draw_axis(
         };
         text(painter, pos, align, label, F_CAPTION, rgba(98, 109, 129, 255));
     }
-}
-
-fn timestamp_at(series: &[HistoryPoint], index: f32) -> i64 {
-    let Some(first) = series.first() else {
-        return 0;
-    };
-    (first.ts as f64 + index.max(0.0) as f64 * BUCKET_SEC as f64).round() as i64
 }
 
 fn axis_label(stamp: i64) -> String {

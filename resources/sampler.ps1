@@ -71,8 +71,13 @@ namespace HwSampler
         private readonly IntPtr cProcCpu;
         private readonly IntPtr cProcMem;
         private readonly IntPtr cProcIo;
+        private readonly IntPtr cProcIoRead;
+        private readonly IntPtr cProcIoWrite;
         private readonly IntPtr cGpuEngine;
         private readonly IntPtr cDiskTime;
+        private readonly IntPtr cDiskRead;
+        private readonly IntPtr cDiskWrite;
+        private readonly IntPtr cDiskQueue;
         private readonly int cores = Environment.ProcessorCount;
 
         private class AppAgg
@@ -82,6 +87,8 @@ namespace HwSampler
             public double Mem;
             public double Gpu;
             public double Io;
+            public double IoRead;
+            public double IoWrite;
             public int Pid;
             public double BestMem;
             public double Score;
@@ -100,8 +107,13 @@ namespace HwSampler
             AddCounter(@"\Process(*)\% Processor Time", out cProcCpu);
             AddCounter(@"\Process(*)\Working Set - Private", out cProcMem);
             AddCounter(@"\Process(*)\IO Data Bytes/sec", out cProcIo);
+            AddCounter(@"\Process(*)\IO Read Bytes/sec", out cProcIoRead);
+            AddCounter(@"\Process(*)\IO Write Bytes/sec", out cProcIoWrite);
             AddCounter(@"\GPU Engine(*)\Utilization Percentage", out cGpuEngine);
             TryAddCounter(@"\LogicalDisk(*)\% Disk Time", out cDiskTime);
+            TryAddCounter(@"\LogicalDisk(*)\Disk Read Bytes/sec", out cDiskRead);
+            TryAddCounter(@"\LogicalDisk(*)\Disk Write Bytes/sec", out cDiskWrite);
+            TryAddCounter(@"\LogicalDisk(*)\Avg. Disk Queue Length", out cDiskQueue);
 
             PdhCollectQueryData(query);
             System.Threading.Thread.Sleep(150);
@@ -161,6 +173,19 @@ namespace HwSampler
                 Marshal.FreeHGlobal(buffer);
             }
             return list;
+        }
+
+        private static void ReadDiskValues(IntPtr counter, Dictionary<string, double> target)
+        {
+            if (counter == IntPtr.Zero) return;
+            foreach (Pair p in ReadPairs(counter))
+            {
+                string key = p.Name.Trim();
+                if (key.Length == 0) continue;
+                double value = p.Value;
+                if (value < 0) value = 0;
+                target[key] = value;
+            }
         }
 
         private static string BaseName(string instance)
@@ -259,6 +284,12 @@ namespace HwSampler
             List<Pair> ios = ReadPairs(cProcIo);
             timing["procIo"] = sw.ElapsedMilliseconds;
             sw.Restart();
+            List<Pair> ioReads = ReadPairs(cProcIoRead);
+            timing["procIoRead"] = sw.ElapsedMilliseconds;
+            sw.Restart();
+            List<Pair> ioWrites = ReadPairs(cProcIoWrite);
+            timing["procIoWrite"] = sw.ElapsedMilliseconds;
+            sw.Restart();
             List<Pair> gpus = ReadPairs(cGpuEngine);
             timing["gpuEngine"] = sw.ElapsedMilliseconds;
             sw.Restart();
@@ -270,6 +301,8 @@ namespace HwSampler
             if (cpus.Count < n) n = cpus.Count;
             if (mems.Count < n) n = mems.Count;
             if (ios.Count < n) n = ios.Count;
+            if (ioReads.Count < n) n = ioReads.Count;
+            if (ioWrites.Count < n) n = ioWrites.Count;
             for (int i = 0; i < n; i++)
             {
                 string inst = ids[i].Name;
@@ -288,6 +321,12 @@ namespace HwSampler
                 double procIo = ios[i].Value;
                 if (procIo < 0) procIo = 0;
 
+                double procIoRead = ioReads[i].Value;
+                if (procIoRead < 0) procIoRead = 0;
+
+                double procIoWrite = ioWrites[i].Value;
+                if (procIoWrite < 0) procIoWrite = 0;
+
                 AppAgg agg;
                 if (!apps.TryGetValue(baseName, out agg))
                 {
@@ -298,6 +337,8 @@ namespace HwSampler
                 agg.Cpu += procCpu;
                 agg.Mem += procMem;
                 agg.Io += procIo;
+                agg.IoRead += procIoRead;
+                agg.IoWrite += procIoWrite;
                 if (procMem >= agg.BestMem)
                 {
                     agg.BestMem = procMem;
@@ -356,6 +397,12 @@ namespace HwSampler
                     diskLoad[key] = value;
                 }
             }
+            var diskRead = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+            var diskWrite = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+            var diskQueue = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+            ReadDiskValues(cDiskRead, diskRead);
+            ReadDiskValues(cDiskWrite, diskWrite);
+            ReadDiskValues(cDiskQueue, diskQueue);
 
             var disks = new List<Hashtable>();
             try
@@ -371,11 +418,20 @@ namespace HwSampler
                     double load = 0;
                     double value;
                     if (diskLoad.TryGetValue(letter, out value)) load = value;
+                    double read = 0;
+                    double write = 0;
+                    double queue = 0;
+                    if (diskRead.TryGetValue(letter, out value)) read = value;
+                    if (diskWrite.TryGetValue(letter, out value)) write = value;
+                    if (diskQueue.TryGetValue(letter, out value)) queue = value;
                     Hashtable item = new Hashtable();
                     item["name"] = letter;
                     item["total"] = (double)total;
                     item["free"] = (double)drive.AvailableFreeSpace;
                     item["load"] = Math.Round(load, 1);
+                    item["read"] = Math.Round(read, 0);
+                    item["write"] = Math.Round(write, 0);
+                    item["queue"] = Math.Round(queue, 2);
                     disks.Add(item);
                 }
                 disks.Sort(delegate (Hashtable a, Hashtable b)
@@ -408,6 +464,8 @@ namespace HwSampler
                 h["mem"] = (double)a.Mem;
                 h["gpu"] = Math.Round(a.Gpu, 1);
                 h["io"] = (double)a.Io;
+                h["ioRead"] = (double)a.IoRead;
+                h["ioWrite"] = (double)a.IoWrite;
                 h["pid"] = a.Pid;
                 arr.Add(h);
             }
@@ -511,13 +569,19 @@ function Get-WmiSample {
     if ($procMem -lt 0) { $procMem = 0 }
     $procIo = [double]$p.IODataBytesPersec
     if ($procIo -lt 0) { $procIo = 0 }
+    $procIoRead = [double]$p.IOReadBytesPersec
+    if ($procIoRead -lt 0) { $procIoRead = 0 }
+    $procIoWrite = [double]$p.IOWriteBytesPersec
+    if ($procIoWrite -lt 0) { $procIoWrite = 0 }
     $entry = $agg[$name]
     if ($null -eq $entry) {
-      $entry = @{ name = $name; cpu = 0.0; mem = 0.0; gpu = 0.0; io = 0.0; pid = 0; best = 0.0 }
+      $entry = @{ name = $name; cpu = 0.0; mem = 0.0; gpu = 0.0; io = 0.0; ioRead = 0.0; ioWrite = 0.0; pid = 0; best = 0.0 }
     }
     $entry.cpu = [double]$entry.cpu + $procCpu
     $entry.mem = [double]$entry.mem + $procMem
     $entry.io = [double]$entry.io + $procIo
+    $entry.ioRead = [double]$entry.ioRead + $procIoRead
+    $entry.ioWrite = [double]$entry.ioWrite + $procIoWrite
     if ($procMem -ge [double]$entry.best) {
       $entry.best = $procMem
       $entry.pid = [int]$p.IDProcess
@@ -560,6 +624,7 @@ function Get-WmiSample {
 
   $disks = New-Object System.Collections.ArrayList
   $diskLoad = @{}
+  $diskStats = @{}
   try {
     $dl = Get-CimInstance -ClassName Win32_PerfFormattedData_PerfDisk_LogicalDisk -ErrorAction SilentlyContinue
     foreach ($d in $dl) {
@@ -569,6 +634,13 @@ function Get-WmiSample {
       if ($v -lt 0) { $v = 0 }
       if ($v -gt 100) { $v = 100 }
       if (-not $diskLoad.ContainsKey($n) -or $v -gt [double]$diskLoad[$n]) { $diskLoad[$n] = $v }
+      $read = [double]$d.DiskReadBytesPersec
+      if ($read -lt 0) { $read = 0 }
+      $write = [double]$d.DiskWriteBytesPersec
+      if ($write -lt 0) { $write = 0 }
+      $queue = [double]$d.AvgDiskQueueLength
+      if ($queue -lt 0 -or $queue -gt 1000) { $queue = 0 }
+      $diskStats[$n] = @{ read = $read; write = $write; queue = $queue }
     }
     $ld = Get-CimInstance -ClassName Win32_LogicalDisk -Filter 'DriveType=3' -ErrorAction SilentlyContinue
     foreach ($d in $ld) {
@@ -577,11 +649,22 @@ function Get-WmiSample {
       if ($total -le 0) { continue }
       $load = 0.0
       if ($diskLoad.ContainsKey($name)) { $load = [double]$diskLoad[$name] }
+      $read = 0.0
+      $write = 0.0
+      $queue = 0.0
+      if ($diskStats.ContainsKey($name)) {
+        $read = [double]$diskStats[$name].read
+        $write = [double]$diskStats[$name].write
+        $queue = [double]$diskStats[$name].queue
+      }
       [void]$disks.Add([ordered]@{
         name = $name
         total = $total
         free = [double]$d.FreeSpace
         load = [Math]::Round($load, 1)
+        read = [Math]::Round($read, 0)
+        write = [Math]::Round($write, 0)
+        queue = [Math]::Round($queue, 2)
       })
     }
   } catch { }
@@ -599,6 +682,8 @@ function Get-WmiSample {
       mem = [double]$entry.mem
       gpu = [Math]::Round([double]$entry.gpu, 1)
       io = [double]$entry.io
+      ioRead = [double]$entry.ioRead
+      ioWrite = [double]$entry.ioWrite
       pid = [int]$entry.pid
       score = $score
     })
@@ -613,6 +698,8 @@ function Get-WmiSample {
       mem = $item.mem
       gpu = $item.gpu
       io = $item.io
+      ioRead = $item.ioRead
+      ioWrite = $item.ioWrite
       pid = $item.pid
     })
   }

@@ -56,6 +56,11 @@ class DiskHistory:
                     "a": str(item.get("a") or ""),
                     "p": int(_num(item.get("p"))),
                     "i": _num(item.get("i")),
+                    "ar": _num(item.get("ar")),
+                    "aw": _num(item.get("aw")),
+                    "dr": _num(item.get("dr")),
+                    "dw": _num(item.get("dw")),
+                    "q": _num(item.get("q")),
                 }
             if clean:
                 self.buckets[stamp] = clean
@@ -68,7 +73,7 @@ class DiskHistory:
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             payload = {
-                "v": 1,
+                "v": 2,
                 "buckets": {str(key): value for key, value in sorted(self.buckets.items())},
             }
             temp = self.path.with_suffix(".tmp")
@@ -91,7 +96,7 @@ class DiskHistory:
         disks = sample.get("disks")
         if not isinstance(disks, list):
             return
-        top_name, top_pid, top_io = self._top_io(sample.get("apps"))
+        top_name, top_pid, top_io, top_read, top_write = self._top_io(sample.get("apps"))
         entry = self.buckets.setdefault(bucket_key, {})
         for disk in disks:
             if not isinstance(disk, dict):
@@ -100,24 +105,66 @@ class DiskHistory:
             if not name:
                 continue
             load = max(0.0, min(100.0, _num(disk.get("load"))))
-            item = entry.setdefault(name, {"l": 0.0, "a": "", "p": 0, "i": 0.0})
-            if load > item["l"]:
+            item = entry.setdefault(name, self._empty_item())
+            if load > item["l"] + 0.05:
                 item["l"] = round(load, 1)
-            if load >= HIGH_LOAD and load >= item["l"] and top_name and top_io > item["i"]:
-                item["a"] = top_name
-                item["p"] = top_pid
-                item["i"] = round(top_io)
+                self._note_disk(item, disk)
+                self._clear_app(item)
+                if top_name and item["l"] >= HIGH_LOAD:
+                    self._note_app(item, top_name, top_pid, top_io, top_read, top_write)
+            elif load >= HIGH_LOAD and load >= item["l"] - 0.05:
+                if top_name and top_io > item["i"]:
+                    self._note_disk(item, disk)
+                    self._note_app(item, top_name, top_pid, top_io, top_read, top_write)
         self._dirty = True
         self._prune(int(stamp))
         self.save()
 
     @staticmethod
-    def _top_io(apps) -> tuple[str, int, float]:
+    def _empty_item() -> dict:
+        return {
+            "l": 0.0,
+            "a": "",
+            "p": 0,
+            "i": 0.0,
+            "ar": 0.0,
+            "aw": 0.0,
+            "dr": 0.0,
+            "dw": 0.0,
+            "q": 0.0,
+        }
+
+    @staticmethod
+    def _note_disk(item: dict, disk: dict) -> None:
+        item["dr"] = round(max(0.0, _num(disk.get("read"))))
+        item["dw"] = round(max(0.0, _num(disk.get("write"))))
+        item["q"] = round(min(999.0, max(0.0, _num(disk.get("queue")))), 2)
+
+    @staticmethod
+    def _clear_app(item: dict) -> None:
+        item["a"] = ""
+        item["p"] = 0
+        item["i"] = 0.0
+        item["ar"] = 0.0
+        item["aw"] = 0.0
+
+    @staticmethod
+    def _note_app(item: dict, name: str, pid: int, io: float, read: float, write: float) -> None:
+        item["a"] = name
+        item["p"] = pid
+        item["i"] = round(io)
+        item["ar"] = round(max(0.0, read))
+        item["aw"] = round(max(0.0, write))
+
+    @staticmethod
+    def _top_io(apps) -> tuple[str, int, float, float, float]:
         best_name = ""
         best_pid = 0
         best_io = 0.0
+        best_read = 0.0
+        best_write = 0.0
         if not isinstance(apps, list):
-            return best_name, best_pid, best_io
+            return best_name, best_pid, best_io, best_read, best_write
         for app in apps:
             if not isinstance(app, dict):
                 continue
@@ -130,9 +177,11 @@ class DiskHistory:
             best_name = name
             best_pid = int(_num(app.get("pid")))
             best_io = io
+            best_read = _num(app.get("ioRead"))
+            best_write = _num(app.get("ioWrite"))
         if best_io < MIN_ATTR_IO:
-            return "", 0, 0.0
-        return best_name, best_pid, best_io
+            return "", 0, 0.0, 0.0, 0.0
+        return best_name, best_pid, best_io, best_read, best_write
 
     def _prune(self, now: int) -> None:
         oldest = (now // BUCKET_SEC - MAX_BUCKETS + 1) * BUCKET_SEC
@@ -149,7 +198,7 @@ class DiskHistory:
         for stamp in self._timeline(now):
             item = self.buckets.get(stamp, {}).get(disk)
             if not item:
-                rows.append({"ts": stamp, "load": None, "disk": "", "app": "", "pid": 0, "io": 0.0})
+                rows.append(self._blank_row(stamp))
                 continue
             rows.append(
                 {
@@ -159,9 +208,30 @@ class DiskHistory:
                     "app": item.get("a") or "",
                     "pid": int(item.get("p") or 0),
                     "io": _num(item.get("i")),
+                    "app_read": _num(item.get("ar")),
+                    "app_write": _num(item.get("aw")),
+                    "read": _num(item.get("dr")),
+                    "write": _num(item.get("dw")),
+                    "queue": _num(item.get("q")),
                 }
             )
         return rows
+
+    @staticmethod
+    def _blank_row(stamp: int, disk: str = "") -> dict:
+        return {
+            "ts": stamp,
+            "load": None,
+            "disk": disk,
+            "app": "",
+            "pid": 0,
+            "io": 0.0,
+            "app_read": 0.0,
+            "app_write": 0.0,
+            "read": 0.0,
+            "write": 0.0,
+            "queue": 0.0,
+        }
 
     def disks(self, now: float | None = None) -> list[str]:
         stamps = set(self._timeline(now))
@@ -178,7 +248,7 @@ class DiskHistory:
         for stamp in self._timeline(now):
             entry = self.buckets.get(stamp)
             if not entry:
-                rows.append({"ts": stamp, "load": None, "disk": "", "app": "", "pid": 0, "io": 0.0})
+                rows.append(self._blank_row(stamp))
                 continue
             disk_name = ""
             best = None
@@ -187,7 +257,7 @@ class DiskHistory:
                     best = item
                     disk_name = name
             if best is None:
-                rows.append({"ts": stamp, "load": None, "disk": "", "app": "", "pid": 0, "io": 0.0})
+                rows.append(self._blank_row(stamp))
                 continue
             rows.append(
                 {
@@ -197,6 +267,11 @@ class DiskHistory:
                     "app": best.get("a") or "",
                     "pid": int(best.get("p") or 0),
                     "io": _num(best.get("i")),
+                    "app_read": _num(best.get("ar")),
+                    "app_write": _num(best.get("aw")),
+                    "read": _num(best.get("dr")),
+                    "write": _num(best.get("dw")),
+                    "queue": _num(best.get("q")),
                 }
             )
         return rows

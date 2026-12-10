@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>SysHUD · 桌面硬件监视器与监控中心</title>
-  <meta name="description" content="Windows 桌面悬浮硬件监视器：CPU / GPU / 内存 / 磁盘实时占用、每核心负载、Top3 悬浮窗、Top10 监控中心、7 天磁盘曲线与高负载归因，支持鼠标穿透与托盘设置。" />
+  <meta name="description" content="Windows 桌面悬浮硬件监视器：CPU / GPU / 内存 / 磁盘实时占用、每核心负载、Top3 悬浮窗、Top10 监控中心、磁盘容量进度条、7 天磁盘曲线与读写队列归因，支持鼠标穿透与托盘设置。" />
   <link rel="icon" href="assets/icon.png" />
   <style>
     :root {
@@ -421,7 +421,8 @@
             <span class="chip">221 宽 · 高度自适应</span>
             <span class="chip">监控中心 Top10</span>
             <span class="chip">7 天磁盘历史</span>
-            <span class="chip">单核约 2.4% 开销</span>
+            <span class="chip">磁盘容量进度条</span>
+            <span class="chip">单核约 2.7% 开销</span>
             <span class="chip">托盘图标入口</span>
           </div>
         </div>
@@ -450,7 +451,7 @@
           </div>
           <div class="card">
             <h3><span class="dot disk"></span>磁盘与 7 天曲线</h3>
-            <p>悬浮窗每块盘一行显示剩余 / 总量与近 2 小时条带；监控中心扩展到 7 天曲线，30 分钟一桶，卡顿是哪个盘在拖、什么时候拖，一眼可辨。</p>
+            <p>悬浮窗每块盘一行显示容量进度条与近 2 小时负载条带；监控中心给每块盘一条容量进度条，再叠加 7 天曲线，30 分钟一桶。高负载峰值还会记下读/写吞吐与队列长度，卡顿是哪个盘、在读写什么，一眼可辨。</p>
           </div>
           <div class="card">
             <h3><span class="dot cpu"></span>Top3 应用</h3>
@@ -482,7 +483,7 @@
           </div>
           <div class="card">
             <strong>高负载归因</strong>
-            <p>每个 ≥80% 的峰值都会记下该时段进程 IO 最高的应用，并在图下方列出占用最高的 3 次，带图标、盘符、时间与负载。</p>
+            <p>每个 ≥80% 的峰值都会记下该时段进程 IO 最高的应用，并附上峰值时刻的磁盘读写方向、吞吐与平均队列长度，例如「写入 114MB/s · 队列 3.2」；图下方列出最高的 3 次，带图标、盘符与时间。</p>
           </div>
         </div>
       </section>
@@ -558,7 +559,7 @@
               <h2>安装</h2>
               <p>免安装，解压即用；建议放到用户目录，托盘图标更稳。</p>
             </div>
-            <pre><code># 1. 从 Releases 下载 SysHUD-v1.3.0.zip 并解压
+            <pre><code># 1. 从 Releases 下载 SysHUD-v1.4.0.zip 并解压
 # 2. 双击目录里的 SysHUD.exe
 #    或运行安装脚本：
 .\install.ps1</code></pre>
@@ -601,11 +602,11 @@
           </details>
           <details>
             <summary>会不会影响游戏帧数？</summary>
-            <p>悬浮窗实测合计约 2.4% 单核、0.12% 全机占用，每 1.5 秒采样一次。监控中心只在打开时绘制，磁盘历史每 2 分钟才落盘一次；若在意极限帧率，可在设置里把刷新间隔调到 3 秒。</p>
+            <p>悬浮窗实测合计约 2.7% 单核、约 0.13% 全机占用，每 1.5 秒采样一次。v1.4 新增的进程读写与磁盘读写/队列计数器共用同一次 PDH 查询，单次采样只多约 4ms（约 +0.27% 单核）。监控中心只在打开时绘制，磁盘历史每 2 分钟才落盘一次；若在意极限帧率，可在设置里把刷新间隔调到 3 秒。</p>
           </details>
           <details>
             <summary>磁盘高负载归因准确吗？</summary>
-            <p>归因取该 30 分钟桶内、峰值时刻进程 IO 最高的应用。Windows 没有公开的「每进程 × 每块盘」计数器，所以这是基于进程总 IO 的近似判断；标签里会明确写「进程 IO 最高」。对照任务管理器的磁盘活动通常一致，但病毒扫描、系统服务等高 IO 进程也可能被记为归因对象。</p>
+            <p>应用归因取该 30 分钟桶内、峰值时刻进程 IO 最高的进程；读写方向、吞吐和队列是磁盘级真实计数器，能说明峰值是在大量读还是大量写、队列是否积压。Windows 没有公开的「每进程 × 每块盘」计数器，所以应用部分仍是基于进程总 IO 的近似判断；病毒扫描、系统服务等高 IO 进程也可能被记为归因对象。</p>
           </details>
         </div>
       </section>

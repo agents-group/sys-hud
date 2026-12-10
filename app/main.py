@@ -25,7 +25,7 @@ from .winapi import (
     set_topmost,
 )
 
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 EVENT_NAME = "Local\\SysHUD-Show-7B3C"
 
 

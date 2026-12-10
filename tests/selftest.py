@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import json
 import sys
 import tempfile
 import time
@@ -107,6 +108,66 @@ def main() -> int:
     check(all(row["load"] is None for row in c_rows[:10]), "empty buckets stay blank before recording")
     peaks = history.peaks(3, 80.0)
     check([row["app"] for row in peaks] == ["chrome", "code"], "peaks keep attributed apps in time order")
+
+    rw_history = DiskHistory(history_dir / "disk_rw.json")
+    rw_history.add(
+        {
+            "disks": [
+                {
+                    "name": "C:",
+                    "total": 500 * gib,
+                    "free": 200 * gib,
+                    "load": 91.0,
+                    "read": 2_000_000,
+                    "write": 40_000_000,
+                    "queue": 2.4,
+                }
+            ],
+            "apps": [
+                {
+                    "name": "code",
+                    "io": 42_000_000,
+                    "ioRead": 1_500_000,
+                    "ioWrite": 40_500_000,
+                    "pid": 21,
+                }
+            ],
+        },
+        now=base - 2 * BUCKET_SEC,
+    )
+    rw_row = next(row for row in rw_history.series_for("C:", now=base) if row["load"] is not None)
+    check(
+        rw_row["read"] == 2_000_000 and rw_row["write"] == 40_000_000,
+        "peak keeps disk read/write throughput",
+    )
+    check(rw_row["queue"] == 2.4, "peak keeps disk queue length")
+    check(rw_row["app_write"] == 40_500_000, "peak keeps app write bytes")
+    check(
+        Dashboard._peak_cause(rw_row) == "写入 38MB/s · 队列 2.4",
+        "peak cause explains write pressure",
+    )
+    check(
+        Dashboard._peak_cause({"read": 50_000_000, "write": 1_000_000, "queue": 0}) == "读取 48MB/s",
+        "peak cause explains read pressure",
+    )
+    check(
+        Dashboard._peak_cause({"read": 20_000_000, "write": 20_000_000, "queue": 0})
+        == "读写 38MB/s",
+        "peak cause explains mixed read/write",
+    )
+
+    old_path = history_dir / "old_history.json"
+    old_stamp = base - 3 * BUCKET_SEC
+    old_path.write_text(
+        json.dumps(
+            {"v": 1, "buckets": {str(old_stamp): {"C:": {"l": 88.0, "a": "chrome", "p": 7, "i": 9000000}}}}
+        ),
+        encoding="utf-8",
+    )
+    old_history = DiskHistory(old_path)
+    old_row = next(row for row in old_history.series_for("C:", now=base) if row["load"] is not None)
+    check(old_row["read"] == 0 and old_row["queue"] == 0, "old history without io reasons still loads")
+    check(old_row["app"] == "chrome", "old history keeps app attribution")
 
     history.save(force=True)
     reloaded = DiskHistory(history_dir / "disk_history.json")
@@ -243,6 +304,18 @@ def main() -> int:
     check(main.dash.peaks and main.dash.peaks[-1]["app"] == "code", "dashboard receives peak attribution")
     check(Dashboard._row_value("mem", {"mem": 3 * gib}) == "3.00 GB", "memory rows show GB values")
 
+    five_names = ["C:", "D:", "E:", "F:", "G:"]
+    main.dash.by_disk = {name: [] for name in five_names}
+    main.dash.data = {
+        **main.dash.data,
+        "disks": [
+            {"name": name, "total": 500 * gib, "free": 100 * gib, "load": 30.0}
+            for name in five_names
+        ],
+    }
+    check(len(main.dash._visible_disks()) == 5, "dashboard shows every disk up to six")
+    check(not main.dash.grab().isNull(), "five disk progress rows render")
+
     main.apply_config({**config, "passthrough": False})
     check(main.pane.adjust_row.isHidden(), "adjust-position row hides without passthrough")
     main.apply_config({**config, "passthrough": True})
@@ -259,7 +332,7 @@ def main() -> int:
 
     check(main.dash.width() > 600, "dashboard is the wide side of the split layout")
 
-    animated = MainWindow(config, "1.3.0", "i7-12700")
+    animated = MainWindow(config, "1.4.0", "i7-12700")
     target = QRect(animated.geometry())
     start = QRect(10, 20, 221, 500)
     animated.animate_open(start)

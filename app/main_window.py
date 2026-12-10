@@ -67,6 +67,8 @@ DISK_COLORS = (
     QColor(79, 209, 197),
     QColor(246, 193, 119),
     QColor(192, 132, 252),
+    QColor(244, 114, 182),
+    QColor(148, 163, 184),
 )
 
 CORE_BAR_COLORS = {
@@ -79,6 +81,10 @@ CORE_BAR_DANGER = 95.0
 
 DISK_PEAK_MIN = 80.0
 DISK_PEAK_COUNT = 3
+DISK_ROWS_TOP = 31
+DISK_ROW_PITCH = 18
+DISK_CHART_TOP = 92
+DISK_CHART_H = 82
 
 
 def _num(value) -> float:
@@ -99,6 +105,17 @@ def _ago(stamp: int) -> str:
 
 def _gb(num_bytes: float) -> str:
     return f"{_num(num_bytes) / (1024 ** 3):.0f}G"
+
+
+def _rate(num_bytes: float) -> str:
+    value = max(0.0, _num(num_bytes))
+    if value >= 1024 ** 3:
+        return f"{value / (1024 ** 3):.1f}GB/s"
+    if value >= 1024 ** 2:
+        return f"{value / (1024 ** 2):.0f}MB/s"
+    if value >= 1024:
+        return f"{value / 1024:.0f}KB/s"
+    return f"{value:.0f}B/s"
 
 
 class Dashboard(QWidget):
@@ -514,6 +531,9 @@ class Dashboard(QWidget):
                 summary = f"近 7 天 · 峰值 {peak:.0f}%"
         else:
             summary = "开始记录中"
+        extra = max(0, len(self.by_disk) - 6)
+        if extra:
+            summary = f"{summary} · +{extra} 块"
         painter.setFont(self._f_caption)
         painter.setPen(QColor(111, 122, 141))
         painter.drawText(
@@ -523,70 +543,103 @@ class Dashboard(QWidget):
         )
 
         names = self._visible_disks()
-        self._paint_legend(painter, rect, pad, names)
-        chart = QRectF(rect.left() + pad, rect.top() + 56, inner, 114)
+        self._paint_disk_rows(painter, rect, pad, names)
+        chart = QRectF(rect.left() + pad, rect.top() + DISK_CHART_TOP, inner, DISK_CHART_H)
         self._paint_chart(painter, chart, names)
         self._paint_axis(painter, chart)
         self._paint_peak_list(painter, rect, pad)
 
     def _visible_disks(self) -> list[str]:
         names = list(self.by_disk.keys())
-        return names[:4]
+        return names[:6]
 
-    def _paint_legend(self, painter: QPainter, rect: QRectF, pad: float, names: list[str]) -> None:
+    def _paint_disk_rows(
+        self, painter: QPainter, rect: QRectF, pad: float, names: list[str]
+    ) -> None:
         if not names:
             painter.setFont(self._f_caption)
             painter.setPen(QColor(255, 255, 255, 60))
             painter.drawText(
-                QRectF(rect.left() + pad, rect.top() + 31, rect.width() - pad * 2, 18),
+                QRectF(rect.left() + pad, rect.top() + DISK_ROWS_TOP, rect.width() - pad * 2, 18),
                 int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
                 "等待首个采样…",
             )
             return
 
-        fm = QFontMetrics(self._f_caption)
-        x = rect.left() + pad
-        top = rect.top() + 31
+        inner = rect.width() - pad * 2
+        gap = 16.0
+        col_w = (inner - gap) / 2.0
         by_name = {str(d.get("name") or ""): d for d in (self.data.get("disks") or []) if isinstance(d, dict)}
         for index, name in enumerate(names):
+            col = index % 2
+            row = index // 2
+            x = rect.left() + pad + col * (col_w + gap)
+            y = rect.top() + DISK_ROWS_TOP + row * DISK_ROW_PITCH
             color = DISK_COLORS[index % len(DISK_COLORS)]
             disk = by_name.get(name) or {}
-            load = clamp_pct(disk.get("load"))
-            tone = STATE_COLORS[state_for("disk", load)]["tone"]
-            text = f"余 {_gb(disk.get('free'))}/{_gb(disk.get('total'))}" if disk else "无容量数据"
-            label = f"{name} {load:.0f}%"
-            width = 10 + fm.horizontalAdvance(label) + 8 + fm.horizontalAdvance(text) + 18
-            if x + width > rect.right() - pad:
-                break
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(color)
-            painter.drawEllipse(QRectF(x, top + 5.5, 6, 6))
-            painter.setFont(self._f_pill)
-            painter.setPen(color.lighter(125))
-            label_w = fm.horizontalAdvance(label) + 8
-            painter.drawText(
-                QRectF(x + 10, top, label_w, 18),
-                int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
-                label,
-            )
-            painter.setFont(self._f_caption)
-            painter.setPen(tone if load >= 60 else QColor(124, 135, 155))
-            painter.drawText(
-                QRectF(x + 10 + label_w, top, fm.horizontalAdvance(text) + 8, 18),
-                int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
-                text,
-            )
-            x += width
+            self._paint_disk_row(painter, x, y, col_w, name, disk, color)
 
-        extra = len(self.by_disk) - len(names)
-        if extra > 0:
-            painter.setFont(self._f_caption)
-            painter.setPen(QColor(98, 109, 129))
-            painter.drawText(
-                QRectF(rect.right() - pad - 40, top, 40, 18),
-                int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter),
-                f"+{extra}",
-            )
+    def _paint_disk_row(
+        self,
+        painter: QPainter,
+        x: float,
+        y: float,
+        width: float,
+        name: str,
+        disk: dict,
+        color: QColor,
+    ) -> None:
+        total = _num(disk.get("total"))
+        free = _num(disk.get("free"))
+        used = 0.0
+        if total > 0:
+            used = max(0.0, min(100.0, (total - free) / total * 100.0))
+        load = clamp_pct(disk.get("load"))
+        state = STATE_COLORS[state_for("disk", used)]
+
+        painter.setFont(self._f_pill)
+        painter.setPen(color.lighter(125))
+        painter.drawText(
+            QRectF(x, y, 18, 16),
+            int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+            name,
+        )
+
+        bar = QRectF(x + 19, y + 5.5, max(48.0, width * 0.32), 5.0)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(255, 255, 255, 20))
+        painter.drawRoundedRect(bar, 2.5, 2.5)
+        if used > 0:
+            fill = QRectF(bar.left(), bar.top(), max(1.5, bar.width() * used / 100.0), bar.height())
+            grad = QLinearGradient(fill.topLeft(), fill.topRight())
+            grad.setColorAt(0.0, state["c1"])
+            grad.setColorAt(1.0, state["c2"])
+            painter.setBrush(QBrush(grad))
+            painter.drawRoundedRect(fill, 2.5, 2.5)
+
+        painter.setFont(self._f_caption)
+        painter.setPen(state["tone"])
+        painter.drawText(
+            QRectF(bar.right() + 6, y, 32, 16),
+            int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+            f"{used:.0f}%",
+        )
+        painter.setPen(QColor(124, 135, 155))
+        painter.drawText(
+            QRectF(bar.right() + 40, y, 102, 16),
+            int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+            f"余 {_gb(free)}/{_gb(total)}" if disk else "无容量数据",
+        )
+        painter.setPen(
+            STATE_COLORS[state_for("disk", load)]["tone"]
+            if load >= 60
+            else QColor(113, 124, 143)
+        )
+        painter.drawText(
+            QRectF(x + width - 50, y, 50, 16),
+            int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter),
+            f"负载 {load:.0f}%",
+        )
 
     def _paint_chart(self, painter: QPainter, chart: QRectF, names: list[str]) -> None:
         baseline = chart.bottom()
@@ -713,7 +766,7 @@ class Dashboard(QWidget):
             )
 
     def _paint_peak_list(self, painter: QPainter, rect: QRectF, pad: float) -> None:
-        label_top = rect.top() + 190
+        label_top = rect.top() + 196
         inner = rect.width() - pad * 2
         painter.setFont(self._f_caption)
         painter.setPen(QColor(150, 160, 178))
@@ -726,7 +779,7 @@ class Dashboard(QWidget):
         painter.drawText(
             QRectF(rect.left() + pad + 64, label_top, inner - 64, 14),
             int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
-            "取该时段进程 IO 最高的应用 · ≥80%",
+            "峰值时进程 IO 最高 + 盘读写队列 · ≥80%",
         )
 
         peaks = [row for row in self.peaks if row["load"] is not None]
@@ -762,8 +815,11 @@ class Dashboard(QWidget):
 
             painter.setFont(self._f_app)
             painter.setPen(QColor(196, 205, 220))
-            text = f"{row.get('disk') or ''} · {app_text} · {row['load']:.0f}%".strip()
-            text_w = inner - 150
+            text = f"{row.get('disk') or ''} · {app_text} · {row['load']:.0f}%"
+            cause = self._peak_cause(row)
+            if cause:
+                text = f"{text} · {cause}"
+            text_w = inner - 120
             painter.drawText(
                 QRectF(rect.left() + pad + 26, top, text_w, 20),
                 int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
@@ -772,10 +828,27 @@ class Dashboard(QWidget):
             painter.setFont(self._f_caption)
             painter.setPen(QColor(111, 122, 141))
             painter.drawText(
-                QRectF(rect.right() - pad - 120, top, 120, 20),
+                QRectF(rect.right() - pad - 90, top, 90, 20),
                 int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter),
                 _ago(int(row["ts"])),
             )
+
+    @staticmethod
+    def _peak_cause(row: dict) -> str:
+        read = _num(row.get("read"))
+        write = _num(row.get("write"))
+        queue = _num(row.get("queue"))
+        if read <= 0 and write <= 0:
+            return ""
+        if write >= read * 1.5 and write > 0:
+            flow = f"写入 {_rate(write)}"
+        elif read >= write * 1.5 and read > 0:
+            flow = f"读取 {_rate(read)}"
+        else:
+            flow = f"读写 {_rate(read + write)}"
+        if queue >= 0.5:
+            flow += f" · 队列 {queue:.1f}" if queue < 10 else f" · 队列 {queue:.0f}"
+        return flow
 
     def _disk_index(self, name: str) -> int:
         names = list(self.by_disk.keys())

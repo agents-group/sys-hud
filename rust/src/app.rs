@@ -78,6 +78,7 @@ pub struct App {
     panel_open: bool,
     panel_anim: Option<PanelAnim>,
     panel_create: Rect,
+    panel_applied: Option<Rect>,
     adjusting: bool,
     toast: Option<(String, Instant)>,
     demo: bool,
@@ -151,6 +152,7 @@ impl App {
             panel_open: false,
             panel_anim: None,
             panel_create: Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 700.0)),
+            panel_applied: None,
             adjusting: false,
             toast: None,
             demo,
@@ -457,6 +459,7 @@ impl App {
         };
         self.panel_open = true;
         self.panel_create = from;
+        self.panel_applied = None;
         self.panel_anim = Some(PanelAnim {
             start: Instant::now(),
             from,
@@ -466,6 +469,10 @@ impl App {
         self.hovered = false;
         self.last_click_through = None;
         self.update_click_through(ctx);
+        ctx.send_viewport_cmd_to(
+            egui::ViewportId::from_hash_of("syshud-panel"),
+            egui::ViewportCommand::Visible(true),
+        );
         ctx.request_repaint();
     }
 
@@ -506,6 +513,7 @@ impl App {
     fn finish_panel_close(&mut self, ctx: &egui::Context) {
         self.panel_open = false;
         self.panel_anim = None;
+        self.panel_applied = None;
         self.adjusting = false;
         self.cfg.show_hud = true;
         if !self.demo {
@@ -603,7 +611,18 @@ impl App {
             .as_ref()
             .filter(|(_, at)| at.elapsed() < Duration::from_secs(4))
             .map(|(message, _)| message.clone());
+        let target = self.panel_target(ctx);
         let anim_rect = self.panel_anim.map(|anim| anim.progress());
+        let desired = anim_rect.map(|(_, rect)| rect).unwrap_or(target);
+        let desired_size = Vec2::new(
+            desired.width().max(120.0),
+            desired.height().max(160.0),
+        );
+        let applied = Rect::from_min_size(desired.min, desired_size);
+        let need_resize = self.panel_applied.map_or(true, |previous| {
+            (previous.min - applied.min).length() > 0.5
+                || (previous.size() - applied.size()).length() > 0.5
+        });
         let creating = self.panel_create;
         let mut changed = false;
         let mut actions: Vec<Action> = Vec::new();
@@ -626,12 +645,11 @@ impl App {
                     ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                     close_requested = true;
                 }
-                if let Some((progress, rect)) = anim_rect {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(
-                        rect.width().max(120.0),
-                        rect.height().max(160.0),
-                    )));
-                    ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(rect.min));
+                if need_resize {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(desired_size));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(desired.min));
+                }
+                if let Some((progress, _)) = anim_rect {
                     if progress >= 1.0 && !self.panel_anim.map(|anim| anim.opening).unwrap_or(true) {
                         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
                         finished_closing = true;
@@ -651,6 +669,9 @@ impl App {
                 actions = result.actions;
             },
         );
+        if need_resize {
+            self.panel_applied = Some(applied);
+        }
 
         if changed {
             self.cfg = cfg;
@@ -676,6 +697,7 @@ impl App {
         }
         if self.panel_anim.is_some_and(|anim| anim.opening && anim.start.elapsed().as_secs_f32() >= PANEL_ANIM) {
             self.panel_anim = None;
+            ctx.request_repaint();
         }
         if self.panel_anim.is_some() || self.adjusting || toast.is_some() {
             ctx.request_repaint_after(Duration::from_millis(33));

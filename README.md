@@ -15,6 +15,8 @@
 
 官网介绍：[dps-product.github.io/sys-hud](https://dps-product.github.io/sys-hud/)
 
+> Rust 重构版正在 [`rust/`](rust/README.md) 开发：单进程原生采样、原生 Win32 托盘，实测空闲约 2% 单核、工作集约 161 MB、单文件约 4.2 MB。原 Python 版仍是当前正式发布版本。
+
 ## 功能
 
 - **四项指标**：CPU、GPU、内存的总量与占用百分比，进度条 + 大号百分比。

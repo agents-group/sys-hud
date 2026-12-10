@@ -174,3 +174,12 @@ install.ps1     安装到 %LOCALAPPDATA%\Programs\SysHUD
 - 悬浮窗的 2 小时磁盘条带只记录程序运行期间的数据，重启后从头累积；监控中心的 7 天历史会跨重启保留。
 - 磁盘高负载归因的应用部分基于进程总 IO，无法精确到「某块盘 + 某进程」；读/写/队列是磁盘级数据，网络盘与光驱不显示。
 - 托盘图标位于隐藏图标区时，需要先在任务栏设置里固定。
+
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+
+- Committers and reviewers: [dpsagent](https://github.com/dpsagent)
+- Approvers: [dpsagent](https://github.com/dpsagent)
+
+Privacy policy: This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.

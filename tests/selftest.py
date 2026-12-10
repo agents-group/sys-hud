@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import os
 import sys
+import tempfile
+import time
+from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -16,6 +19,9 @@ from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from app import hud as hud_module  # noqa: E402
 from app.common import state_for  # noqa: E402
+from app.history import BUCKET_SEC, MAX_BUCKETS, DiskHistory  # noqa: E402
+from app.main_window import CARD_H, DASH_W, MAIN_W, PANE_W as MW_PANE_W, Dashboard, MainWindow  # noqa: E402
+from app.settings_window import Switch  # noqa: E402
 
 
 def check(condition: bool, message: str) -> None:
@@ -34,6 +40,70 @@ class FakeCursor:
 
 def main() -> int:
     app = QApplication([])
+
+    switch = Switch()
+    switch.set_state(True)
+    knob_right = 3.0 + switch._knob * (switch.width() - 20) + 14
+    check(knob_right <= switch.width() - 1, "switch knob stays inside the track")
+
+    history_dir = Path(tempfile.mkdtemp(prefix="syshud-history-"))
+    history = DiskHistory(history_dir / "disk_history.json")
+    base = int(time.time() // BUCKET_SEC * BUCKET_SEC)
+    gib = 1024 ** 3
+    history.add(
+        {
+            "disks": [{"name": "C:", "total": 500 * gib, "free": 200 * gib, "load": 86.0}],
+            "apps": [
+                {"name": "chrome", "io": 5_000_000, "pid": 11},
+                {"name": "system", "io": 9_000_000, "pid": 4},
+            ],
+        },
+        now=base - 4 * BUCKET_SEC,
+    )
+    history.add(
+        {
+            "disks": [{"name": "C:", "total": 500 * gib, "free": 200 * gib, "load": 65.0}],
+            "apps": [{"name": "code", "io": 30_000_000, "pid": 99}],
+        },
+        now=base - 4 * BUCKET_SEC + 60,
+    )
+    history.add(
+        {
+            "disks": [{"name": "C:", "total": 500 * gib, "free": 200 * gib, "load": 97.0}],
+            "apps": [{"name": "code", "io": 8_000_000, "pid": 12}],
+        },
+        now=base - BUCKET_SEC,
+    )
+    history.add({"disks": [{"name": "D:", "total": 900 * gib, "free": 90 * gib, "load": 20.0}]}, now=base)
+    history.add(
+        {
+            "disks": [{"name": "E:", "total": 100 * gib, "free": 50 * gib, "load": 99.0}],
+            "apps": [{"name": "svchost", "io": 3_000_000, "pid": 13}],
+        },
+        now=base - 8 * 86400,
+    )
+
+    c_rows = history.series_for("C:", now=base)
+    check(len(c_rows) == MAX_BUCKETS, "disk history keeps a 7-day timeline")
+    attributed = {row["ts"]: row for row in c_rows if row["load"] is not None}
+    check(attributed[base - 4 * BUCKET_SEC]["app"] == "chrome", "high disk load is attributed to top IO app")
+    check(attributed[base - 4 * BUCKET_SEC]["pid"] == 11, "attribution keeps the app pid")
+    check(
+        attributed[base - 4 * BUCKET_SEC]["pid"] != 99,
+        "a later lower-load sample does not overwrite peak attribution",
+    )
+    check(attributed[base - BUCKET_SEC]["app"] == "code", "attribution follows the newest high-load sample")
+    by_disk = history.series_by_disk(now=base)
+    check(set(by_disk) == {"C:", "D:"}, f"per-disk series ignore pruned volumes: {sorted(by_disk)}")
+    check(all(len(rows) == MAX_BUCKETS for rows in by_disk.values()), "each disk gets a full timeline")
+    check(all(row["load"] is None for row in c_rows[:10]), "empty buckets stay blank before recording")
+    peaks = history.peaks(3, 80.0)
+    check([row["app"] for row in peaks] == ["chrome", "code"], "peaks keep attributed apps in time order")
+
+    history.save(force=True)
+    reloaded = DiskHistory(history_dir / "disk_history.json")
+    check(set(reloaded.disks()) == {"C:", "D:"}, "disk history persists and reloads")
+    check(len(reloaded.series_for("C:")) == MAX_BUCKETS, "reloaded history keeps the timeline shape")
 
     check(state_for("cpu", 10) == "green", "cpu 10% -> green")
     check(state_for("cpu", 80) == "amber", "cpu 80% -> amber")
@@ -114,7 +184,6 @@ def main() -> int:
         window.set_metrics({**metrics, "perCore": [10.0, 75.0, 95.0]})
         check(window.per_core == [10.0, 75.0, 95.0], "per-core load is kept from samples")
 
-        gib = 1024 ** 3
         disk_metrics = {
             **metrics,
             "disks": [
@@ -144,6 +213,27 @@ def main() -> int:
         window.close()
     finally:
         hud_module.QCursor = original_cursor
+
+    main = MainWindow(config, "1.2.0", "i7-12700")
+    main.set_gpu_info({"name": "NVIDIA GeForce RTX 3060", "util": 24, "used_mb": 3072, "total_mb": 12288})
+    main.set_metrics(disk_metrics, history)
+    app.processEvents()
+
+    check(main.pane.width() == MW_PANE_W, "settings pane keeps its narrow fixed width")
+    check(main.pane.x() + main.pane.width() < main.dash.x(), "settings and dashboard do not overlap")
+    check(main.dash.x() + main.dash.width() <= MAIN_W - 8, "dashboard stays inside the window")
+    check(main.dash.width() == DASH_W, "dashboard uses the remaining width")
+    check(70 + 10 * 21 <= CARD_H, "ten app rows fit inside a metric card")
+    check(len(main.dash.tops["cpu"]) == 4 and len(main.dash.tops["mem"]) == 4, "dashboard ranks apps per metric")
+    check(main.dash.tops["cpu"][0]["name"] == "chrome", "dashboard sorts apps by the metric value")
+    check(set(main.dash.by_disk) == {"C:", "D:"}, "dashboard receives per-disk history")
+    check(main.dash.peaks and main.dash.peaks[-1]["app"] == "code", "dashboard receives peak attribution")
+    check(Dashboard._row_value("mem", {"mem": 3 * gib}) == "3.00 GB", "memory rows show GB values")
+    render = main.grab()
+    check(not render.isNull() and render.width() == MAIN_W, "monitoring centre renders offscreen")
+    main.close()
+
+    check(main.dash.width() > 600, "dashboard is the wide side of the split layout")
 
     app.quit()
     print("all checks passed")

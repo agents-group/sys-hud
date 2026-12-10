@@ -9,7 +9,7 @@ from PySide6.QtCore import (
     QTimer,
     Signal,
 )
-from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPen
+from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPen
 from PySide6.QtWidgets import (
     QAbstractButton,
     QButtonGroup,
@@ -22,11 +22,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .common import CARD_BORDER, draw_card, font
-
-SETTINGS_W = 412
-SETTINGS_H = 664
-CARD = QRectF(8, 8, 396, 648)
+PANE_W = 268
 
 
 class Switch(QAbstractButton):
@@ -94,7 +90,7 @@ class Switch(QAbstractButton):
         painter.setPen(QPen(border, 1))
         painter.drawRoundedRect(track, 10, 10)
 
-        knob_x = 3.0 + self._knob * (self.width() - 26)
+        knob_x = 3.0 + self._knob * (self.width() - 20)
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(QColor(0, 0, 0, 60))
         painter.drawEllipse(QRectF(knob_x + 0.6, 4.6, 14, 14))
@@ -131,14 +127,13 @@ class Segmented(QWidget):
             button.blockSignals(False)
 
 
-class SettingsWindow(QWidget):
+class SettingsPane(QWidget):
     settings_changed = Signal(dict)
     reset_position_requested = Signal()
     quit_requested = Signal()
-    closed = Signal()
 
     def __init__(self, cfg: dict, version: str = "") -> None:
-        super().__init__(None, self._flags())
+        super().__init__()
         self.cfg = dict(cfg)
         self._version = version
         self._patch_timer = QTimer(self)
@@ -147,33 +142,10 @@ class SettingsWindow(QWidget):
         self._patch_timer.timeout.connect(self._flush_patch)
         self._pending_patch: dict = {}
 
-        self.setWindowTitle("SysHUD 设置")
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
-        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
-        self.setFixedSize(SETTINGS_W, SETTINGS_H)
+        self.setFixedWidth(PANE_W)
 
         self._build_ui()
         self.apply_config(self.cfg)
-        self._center()
-
-    @staticmethod
-    def _flags():
-        return (
-            Qt.WindowType.FramelessWindowHint
-            | Qt.WindowType.Window
-            | Qt.WindowType.WindowStaysOnTopHint
-            | Qt.WindowType.NoDropShadowWindowHint
-        )
-
-    def _center(self) -> None:
-        screen = self.screen()
-        if screen is None:
-            return
-        area = screen.availableGeometry()
-        self.move(
-            area.left() + (area.width() - SETTINGS_W) // 2,
-            area.top() + (area.height() - SETTINGS_H) // 2,
-        )
 
     # ------------------------------------------------------------------ ui
     def _build_ui(self) -> None:
@@ -259,21 +231,15 @@ class SettingsWindow(QWidget):
         )
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(22, 58, 22, 14)
-        root.setSpacing(8)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(9)
 
         header = QHBoxLayout()
-        header.setContentsMargins(0, 0, 0, 0)
+        header.setContentsMargins(2, 0, 2, 0)
         title = QLabel("设置")
         title.setObjectName("title")
         header.addWidget(title)
         header.addStretch(1)
-        close_button = QPushButton("✕")
-        close_button.setObjectName("close")
-        close_button.setFixedSize(26, 26)
-        close_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        close_button.clicked.connect(self.close)
-        header.addWidget(close_button)
         root.addLayout(header)
 
         root.addWidget(self._build_display_group())
@@ -302,14 +268,10 @@ class SettingsWindow(QWidget):
     def _build_display_group(self) -> QFrame:
         group, box = self._group("显示")
 
-        row = QHBoxLayout()
-        row.setContentsMargins(0, 4, 0, 4)
-        text_box = self._text_block("刷新频率", "数据采集间隔，越短越实时")
-        row.addLayout(text_box, 1)
+        box.addLayout(self._text_block("刷新频率", "数据采集间隔，越短越实时"))
         self.seg_interval = Segmented([(1000, "1s"), (1500, "1.5s"), (2000, "2s"), (3000, "3s")])
         self.seg_interval.changed.connect(lambda value: self._queue_patch({"interval": value}))
-        row.addWidget(self.seg_interval, 0, Qt.AlignmentFlag.AlignVCenter)
-        box.addLayout(row)
+        box.addWidget(self.seg_interval)
 
         box.addLayout(self._slider_block("整体透明度", "opacity", 50, 100, "%"))
         box.addLayout(
@@ -465,45 +427,5 @@ class SettingsWindow(QWidget):
         self._toast.raise_()
         QTimer.singleShot(1600, self._toast.hide)
 
-    # ------------------------------------------------------------------ window
-    def paintEvent(self, _event) -> None:
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        draw_card(painter, CARD, 15.0)
-
-        painter.setFont(font(8.0, QFont.Weight.DemiBold, 1.5))
-        painter.setPen(QColor(131, 230, 197))
-        painter.drawText(
-            QRectF(24, 20, 80, 20),
-            int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
-            "SYS HUD",
-        )
-        painter.setFont(font(8.2))
-        painter.setPen(QColor(98, 109, 129))
-        painter.drawText(
-            QRectF(80, 20, 200, 20),
-            int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
-            "桌面硬件监控",
-        )
-        painter.setPen(QPen(QColor(CARD_BORDER.red(), CARD_BORDER.green(), CARD_BORDER.blue(), 16), 1))
-        painter.drawLine(22, 50, SETTINGS_W - 22, 50)
-        painter.end()
-
-    def mousePressEvent(self, event) -> None:
-        if event.button() == Qt.MouseButton.LeftButton and event.position().y() < 50:
-            handle = self.windowHandle()
-            if handle is not None:
-                handle.startSystemMove()
-                return
-        super().mousePressEvent(event)
-
-    def keyPressEvent(self, event) -> None:
-        if event.key() == Qt.Key.Key_Escape:
-            self.close()
-            return
-        super().keyPressEvent(event)
-
-    def closeEvent(self, event) -> None:
+    def flush(self) -> None:
         self._flush_patch()
-        self.closed.emit()
-        super().closeEvent(event)

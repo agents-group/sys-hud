@@ -70,6 +70,7 @@ namespace HwSampler
         private readonly IntPtr cProcId;
         private readonly IntPtr cProcCpu;
         private readonly IntPtr cProcMem;
+        private readonly IntPtr cProcIo;
         private readonly IntPtr cGpuEngine;
         private readonly IntPtr cDiskTime;
         private readonly int cores = Environment.ProcessorCount;
@@ -80,6 +81,7 @@ namespace HwSampler
             public double Cpu;
             public double Mem;
             public double Gpu;
+            public double Io;
             public int Pid;
             public double BestMem;
             public double Score;
@@ -97,6 +99,7 @@ namespace HwSampler
             AddCounter(@"\Process(*)\ID Process", out cProcId);
             AddCounter(@"\Process(*)\% Processor Time", out cProcCpu);
             AddCounter(@"\Process(*)\Working Set - Private", out cProcMem);
+            AddCounter(@"\Process(*)\IO Data Bytes/sec", out cProcIo);
             AddCounter(@"\GPU Engine(*)\Utilization Percentage", out cGpuEngine);
             TryAddCounter(@"\LogicalDisk(*)\% Disk Time", out cDiskTime);
 
@@ -253,6 +256,9 @@ namespace HwSampler
             List<Pair> mems = ReadPairs(cProcMem);
             timing["procMem"] = sw.ElapsedMilliseconds;
             sw.Restart();
+            List<Pair> ios = ReadPairs(cProcIo);
+            timing["procIo"] = sw.ElapsedMilliseconds;
+            sw.Restart();
             List<Pair> gpus = ReadPairs(cGpuEngine);
             timing["gpuEngine"] = sw.ElapsedMilliseconds;
             sw.Restart();
@@ -263,6 +269,7 @@ namespace HwSampler
             int n = ids.Count;
             if (cpus.Count < n) n = cpus.Count;
             if (mems.Count < n) n = mems.Count;
+            if (ios.Count < n) n = ios.Count;
             for (int i = 0; i < n; i++)
             {
                 string inst = ids[i].Name;
@@ -278,6 +285,9 @@ namespace HwSampler
                 double procMem = mems[i].Value;
                 if (procMem < 0) procMem = 0;
 
+                double procIo = ios[i].Value;
+                if (procIo < 0) procIo = 0;
+
                 AppAgg agg;
                 if (!apps.TryGetValue(baseName, out agg))
                 {
@@ -287,6 +297,7 @@ namespace HwSampler
                 }
                 agg.Cpu += procCpu;
                 agg.Mem += procMem;
+                agg.Io += procIo;
                 if (procMem >= agg.BestMem)
                 {
                     agg.BestMem = procMem;
@@ -396,6 +407,7 @@ namespace HwSampler
                 h["cpu"] = Math.Round(a.Cpu, 1);
                 h["mem"] = (double)a.Mem;
                 h["gpu"] = Math.Round(a.Gpu, 1);
+                h["io"] = (double)a.Io;
                 h["pid"] = a.Pid;
                 arr.Add(h);
             }
@@ -497,12 +509,15 @@ function Get-WmiSample {
     if ($procCpu -lt 0) { $procCpu = 0 }
     $procMem = [double]$p.WorkingSetPrivate
     if ($procMem -lt 0) { $procMem = 0 }
+    $procIo = [double]$p.IODataBytesPersec
+    if ($procIo -lt 0) { $procIo = 0 }
     $entry = $agg[$name]
     if ($null -eq $entry) {
-      $entry = @{ name = $name; cpu = 0.0; mem = 0.0; gpu = 0.0; pid = 0; best = 0.0 }
+      $entry = @{ name = $name; cpu = 0.0; mem = 0.0; gpu = 0.0; io = 0.0; pid = 0; best = 0.0 }
     }
     $entry.cpu = [double]$entry.cpu + $procCpu
     $entry.mem = [double]$entry.mem + $procMem
+    $entry.io = [double]$entry.io + $procIo
     if ($procMem -ge [double]$entry.best) {
       $entry.best = $procMem
       $entry.pid = [int]$p.IDProcess
@@ -583,6 +598,7 @@ function Get-WmiSample {
       cpu = [Math]::Round([double]$entry.cpu, 1)
       mem = [double]$entry.mem
       gpu = [Math]::Round([double]$entry.gpu, 1)
+      io = [double]$entry.io
       pid = [int]$entry.pid
       score = $score
     })
@@ -596,6 +612,7 @@ function Get-WmiSample {
       cpu = $item.cpu
       mem = $item.mem
       gpu = $item.gpu
+      io = $item.io
       pid = $item.pid
     })
   }

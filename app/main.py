@@ -12,9 +12,10 @@ from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 from .common import APP_NAME, config_path, load_config, make_icon, resource_path, save_config
+from .history import DiskHistory
 from .hud import HudWindow
+from .main_window import MainWindow
 from .metrics import GpuPoller, Sampler
-from .settings_window import SettingsWindow
 from .winapi import (
     acquire_instance,
     autostart_command,
@@ -23,7 +24,7 @@ from .winapi import (
     set_autostart,
 )
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 EVENT_NAME = "Local\\SysHUD-Show-7B3C"
 
 
@@ -209,7 +210,10 @@ class Controller(QObject):
         forced_passthrough = os.getenv("SYSHUD_FORCE_PASSTHROUGH")
         if forced_passthrough is not None:
             self.cfg["passthrough"] = forced_passthrough == "1"
-        self.settings: SettingsWindow | None = None
+        self.settings: MainWindow | None = None
+        self.history = DiskHistory()
+        self._last_metrics: dict | None = None
+        self._last_gpu: dict = {}
 
         self.hud = HudWindow(self.cfg, cpu_model())
         self.hud.request_settings.connect(self.open_settings)
@@ -231,7 +235,7 @@ class Controller(QObject):
         self.sampler.start()
 
         self.gpu = GpuPoller(self)
-        self.gpu.updated.connect(self.hud.set_gpu_info)
+        self.gpu.updated.connect(self._on_gpu)
         self.gpu.start()
 
         self.hud.apply_config(self.cfg)
@@ -258,7 +262,11 @@ class Controller(QObject):
 
     # ------------------------------------------------------------------ data
     def _on_metrics(self, data: dict) -> None:
+        self._last_metrics = data
         self.hud.set_metrics(data)
+        self.history.add(data)
+        if self.settings is not None:
+            self.settings.set_metrics(data, self.history)
         if not hasattr(self, "_logged_first"):
             self._logged_first = True
             log(
@@ -272,6 +280,12 @@ class Controller(QObject):
                 self.hud.update()
         except Exception:
             log("watchdog " + traceback.format_exc())
+
+    def _on_gpu(self, info: dict) -> None:
+        self._last_gpu = dict(info or {})
+        self.hud.set_gpu_info(info)
+        if self.settings is not None:
+            self.settings.set_gpu_info(info)
 
     # ------------------------------------------------------------------ config
     def update_config(self, patch: dict) -> None:
@@ -320,13 +334,18 @@ class Controller(QObject):
 
     # ------------------------------------------------------------------ windows
     def open_settings(self) -> None:
-        self.show_hud()
         if self.settings is None:
-            self.settings = SettingsWindow(self.cfg, VERSION)
+            self._hud_was_visible = self.hud.isVisible()
+            if self._hud_was_visible:
+                self.hud.hide()
+            self.settings = MainWindow(self.cfg, VERSION, cpu_model())
             self.settings.settings_changed.connect(self.update_config)
             self.settings.reset_position_requested.connect(self.hud.reset_position)
             self.settings.quit_requested.connect(self.quit)
             self.settings.closed.connect(self._settings_closed)
+            if self._last_metrics is not None:
+                self.settings.set_metrics(self._last_metrics, self.history)
+            self.settings.set_gpu_info(self._last_gpu or self.gpu.info)
         self.hud.set_passthrough_active(False)
         self.settings.show()
         self.settings.raise_()
@@ -336,7 +355,10 @@ class Controller(QObject):
     def _settings_closed(self) -> None:
         window = self.settings
         self.settings = None
-        self.hud.set_passthrough_active(bool(self.cfg.get("passthrough")))
+        if getattr(self, "_hud_was_visible", False):
+            self.show_hud()
+        else:
+            self.hud.set_passthrough_active(bool(self.cfg.get("passthrough")))
         if window is not None:
             window.deleteLater()
         self.tray.sync()
@@ -359,6 +381,7 @@ class Controller(QObject):
 
     def quit(self) -> None:
         log("quit")
+        self.history.save(force=True)
         save_config(self.cfg)
         self.sampler.stop()
         self.gpu.stop()

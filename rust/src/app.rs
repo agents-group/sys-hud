@@ -11,7 +11,7 @@ use crate::tray::{TrayEvent, TrayState};
 use crate::winapi;
 use crossbeam_channel::{unbounded, Receiver, Sender};
 use eframe::egui::{self, Color32, Pos2, Rect, Vec2};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::HWND;
@@ -50,6 +50,62 @@ impl PanelAnim {
     }
 }
 
+struct HoverWatch {
+    hwnd: AtomicIsize,
+    enabled: AtomicBool,
+    hovered: AtomicBool,
+}
+
+impl HoverWatch {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            hwnd: AtomicIsize::new(0),
+            enabled: AtomicBool::new(false),
+            hovered: AtomicBool::new(false),
+        })
+    }
+
+    fn set_window(&self, hwnd: HWND) {
+        self.hwnd.store(hwnd.0 as isize, Ordering::Relaxed);
+    }
+
+    fn set_enabled(&self, enabled: bool) {
+        self.enabled.store(enabled, Ordering::Relaxed);
+    }
+
+    fn hovered(&self) -> bool {
+        self.hovered.load(Ordering::Relaxed)
+    }
+
+    fn reset(&self) {
+        self.hovered.store(false, Ordering::Relaxed);
+    }
+}
+
+fn spawn_hover_watcher(ctx: egui::Context, watch: Arc<HoverWatch>) {
+    std::thread::spawn(move || {
+        let mut last = false;
+        loop {
+            let inside = if watch.enabled.load(Ordering::Relaxed) {
+                let raw = watch.hwnd.load(Ordering::Relaxed);
+                if raw == 0 {
+                    false
+                } else {
+                    winapi::point_in_window(HWND(raw as *mut core::ffi::c_void))
+                }
+            } else {
+                false
+            };
+            if inside != last {
+                last = inside;
+                watch.hovered.store(inside, Ordering::Relaxed);
+                ctx.request_repaint();
+            }
+            std::thread::sleep(Duration::from_millis(90));
+        }
+    });
+}
+
 pub struct App {
     cfg: Config,
     latest: Option<Metrics>,
@@ -66,8 +122,7 @@ pub struct App {
     last_autostart: bool,
     current_alpha: f32,
     last_alpha: f32,
-    hovered: bool,
-    last_hover_check: Instant,
+    hover: Arc<HoverWatch>,
     tray: Option<TrayState>,
     tray_attempted: bool,
     events: Receiver<TrayEvent>,
@@ -93,6 +148,8 @@ impl App {
         install_visuals(&cc.egui_ctx);
 
         let (tx, rx) = unbounded::<TrayEvent>();
+        let hover = HoverWatch::new();
+        spawn_hover_watcher(cc.egui_ctx.clone(), hover.clone());
 
         let cfg = if demo {
             Config::default()
@@ -140,8 +197,7 @@ impl App {
             last_hud_height: 0.0,
             last_click_through: None,
             last_topmost: None,
-            hovered: false,
-            last_hover_check: now - Duration::from_secs(1),
+            hover,
             tray: None,
             tray_attempted: false,
             events: rx,
@@ -325,7 +381,7 @@ impl App {
             0.0
         } else if self.adjusting {
             self.cfg.opacity
-        } else if self.cfg.passthrough && self.hovered {
+        } else if self.cfg.passthrough && self.hover.hovered() {
             self.cfg.hover_opacity
         } else {
             self.cfg.opacity
@@ -345,22 +401,15 @@ impl App {
         }
     }
 
-    fn update_hover(&mut self, ctx: &egui::Context) {
-        let should_poll = self.cfg.passthrough
+    fn update_hover(&mut self) {
+        let enabled = self.cfg.passthrough
             && !self.panel_open
             && self.cfg.show_hud
             && !self.adjusting;
-        if !should_poll {
-            self.hovered = false;
-            return;
+        if let Some(hwnd) = self.hwnd {
+            self.hover.set_window(hwnd);
         }
-        if self.last_hover_check.elapsed() >= Duration::from_millis(90) {
-            self.last_hover_check = Instant::now();
-            if let Some(hwnd) = self.hwnd {
-                self.hovered = winapi::point_in_window(hwnd);
-            }
-        }
-        ctx.request_repaint_after(Duration::from_millis(90));
+        self.hover.set_enabled(enabled);
     }
 
     fn update_click_through(&mut self, ctx: &egui::Context) {
@@ -462,7 +511,7 @@ impl App {
             to: target,
             opening: true,
         });
-        self.hovered = false;
+        self.hover.reset();
         self.last_click_through = None;
         self.update_click_through(ctx);
         ctx.request_repaint();
@@ -720,7 +769,7 @@ impl eframe::App for App {
         self.update_demo(ctx);
         self.update_height(ctx);
         self.update_position();
-        self.update_hover(ctx);
+        self.update_hover();
         self.update_alpha(ctx);
         self.update_click_through(ctx);
         self.icons.poll(ctx);

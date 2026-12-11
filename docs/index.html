@@ -421,7 +421,7 @@
             <span class="chip">Top3 / Top10 应用</span>
             <span class="chip">7 天磁盘历史</span>
             <span class="chip">每核心点阵</span>
-            <span class="chip">单核约 2.1–2.3%</span>
+            <span class="chip">单核约 2%</span>
           </div>
         </div>
         <div class="hero-shot">
@@ -531,14 +531,14 @@
         </div>
         <table>
           <thead>
-            <tr><th>进程</th><th>CPU（单核）</th><th>CPU（全机）</th><th>私有内存</th></tr>
+            <tr><th>进程</th><th>CPU（单核）</th><th>CPU（全机）</th><th>私有工作集</th><th>总工作集</th></tr>
           </thead>
           <tbody>
-            <tr><td>SysHUD.exe（单进程）</td><td><strong>约 2.1%</strong></td><td>约 0.11%</td><td>约 161 MB</td></tr>
+            <tr><td>SysHUD.exe（单进程）</td><td><strong>约 2%</strong></td><td>约 0.1%</td><td>约 31–34 MB</td><td>约 75–78 MB</td></tr>
           </tbody>
         </table>
         <p style="color:var(--dim);font-size:13px;margin:14px 2px 0">
-          单次采样 3–15ms，在独立线程完成，不阻塞界面。
+          单次采样 3–15ms，在独立线程完成。提交内存约 200MB，主要是显卡驱动预留，不等于常驻内存。
         </p>
       </section>
 
@@ -591,7 +591,7 @@
           </details>
           <details>
             <summary>会不会影响游戏帧数？</summary>
-            <p>空闲约 2.1–2.3% 单核、161 MB；采样在独立线程。可在设置改为 3 秒刷新。</p>
+            <p>空闲约 2% 单核、私有工作集约 31–34 MB；采样在独立线程。可在设置改为 3 秒刷新。</p>
           </details>
           <details>
             <summary>磁盘高负载归因准确吗？</summary>

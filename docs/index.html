@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>SysHUD · 桌面硬件监视器与监控中心</title>
-  <meta name="description" content="Windows 桌面悬浮硬件监视器：CPU / GPU / 内存 / 磁盘实时占用、每核心负载、Top3 悬浮窗、Top10 监控中心、磁盘容量进度条、7 天磁盘曲线与读写队列归因，支持鼠标穿透与托盘设置。" />
+  <meta name="description" content="Windows 桌面硬件悬浮窗：实时 CPU / GPU / 内存 / 磁盘、每核心点阵、Top3 应用；托盘监控中心含 Top10 与 7 天磁盘曲线。" />
   <link rel="icon" href="assets/icon.png" />
   <style>
     :root {
@@ -410,8 +410,7 @@
           <div class="kicker">Windows 10 / 11</div>
           <h1>桌面上的一眼<br /><span>硬件仪表盘</span></h1>
           <p class="lede">
-            悬浮窗常驻桌面，一眼看 CPU、GPU、内存、磁盘；需要深挖时从托盘打开监控中心，
-            左侧设置、右侧 Top10 应用与 7 天磁盘曲线。可拖拽、可鼠标穿透。
+            CPU、GPU、内存、磁盘常驻桌面。托盘打开监控中心，查看 Top10 与 7 天磁盘曲线。可拖拽、可穿透。
           </p>
           <div class="cta">
             <a class="btn btn-primary" href="https://github.com/dps-product/sys-hud/releases/latest">下载最新版</a>
@@ -419,11 +418,10 @@
           </div>
           <div class="chips">
             <span class="chip">221 宽 · 高度自适应</span>
-            <span class="chip">监控中心 Top10</span>
+            <span class="chip">Top3 / Top10 应用</span>
             <span class="chip">7 天磁盘历史</span>
-            <span class="chip">磁盘容量进度条</span>
-            <span class="chip">单核约 2.7% 开销</span>
-            <span class="chip">托盘图标入口</span>
+            <span class="chip">每核心点阵</span>
+            <span class="chip">单核约 2.1–2.3%</span>
           </div>
         </div>
         <div class="hero-shot">
@@ -433,41 +431,41 @@
 
       <section id="features">
         <div class="section-head">
-          <h2>你真正会盯着看的信息</h2>
-          <p>不做图表堆砌，只保留判断"现在卡不卡"所需的那几项。</p>
+          <h2>关键信息</h2>
+          <p>只留判断卡顿所需的数据。</p>
         </div>
         <div class="grid">
           <div class="card">
-            <h3><span class="dot cpu"></span>CPU 每核心细条</h3>
-            <p>线程位置直接换成每逻辑核心一条细条。默认与文字同色的低饱和灰蓝，≥80% 转橙，≥95% 才转红，单核被打满一眼可见。</p>
+            <h3><span class="dot cpu"></span>CPU 每核心点阵</h3>
+            <p>线程数换成每核心点阵。默认灰蓝，≥80% 橙，≥95% 红。</p>
           </div>
           <div class="card">
-            <h3><span class="dot gpu"></span>显存可用量</h3>
-            <p>GPU 型号在左，右侧直接给可用 / 总显存（如 10.1G/12.0G），不用自己拿总量减已用。</p>
+            <h3><span class="dot gpu"></span>显存</h3>
+            <p>型号在左，可用 / 总显存直接显示，如 10.1G/12.0G。</p>
           </div>
           <div class="card">
             <h3><span class="dot mem"></span>内存规格</h3>
-            <p>可用 / 总量之外，还显示内存类型、频率与条数（DDR4 3200 ×2），换机或排查时不用再开别的工具。</p>
+            <p>可用 / 总量，加类型、频率与条数，如 DDR4 3200 ×2。</p>
           </div>
           <div class="card">
             <h3><span class="dot disk"></span>磁盘与 7 天曲线</h3>
-            <p>悬浮窗每块盘一行显示容量进度条与近 2 小时负载条带；监控中心给每块盘一条容量进度条，再叠加 7 天曲线，30 分钟一桶。高负载峰值还会记下读/写吞吐与队列长度，卡顿是哪个盘、在读写什么，一眼可辨。</p>
+            <p>每盘一行容量进度与近 2 小时负载；监控中心看 7 天曲线。</p>
           </div>
           <div class="card">
             <h3><span class="dot cpu"></span>Top3 应用</h3>
-            <p>悬浮窗每个指标列出占用最高的三个进程；监控中心扩展到 Top10。都带真实图标，并过滤 System、Memory Compression、本程序自身等伪进程。</p>
+            <p>悬浮窗 Top3，监控中心 Top10，带真实图标，过滤伪进程。</p>
           </div>
           <div class="card">
             <h3><span class="dot gpu"></span>穿透与拖拽</h3>
-            <p>穿透模式下点击直接落到后面的窗口，鼠标悬停时整体淡到 16%；关闭穿透后拖动即移动并记住位置。要改设置时点一下托盘图标打开监控中心。</p>
+            <p>悬停淡化并穿透点击；关闭穿透后可拖动并记忆位置。</p>
           </div>
         </div>
       </section>
 
       <section id="center">
         <div class="section-head">
-          <h2>监控中心：把同一套数据放大</h2>
-          <p>托盘单击打开。面板从 mini 悬浮窗的位置和尺寸平滑展开，左侧设置、右侧深度数据；点右上角关闭会反向缩回 mini 位置，再恢复悬浮窗。</p>
+          <h2>监控中心</h2>
+          <p>托盘打开，左侧设置，右侧深度数据。</p>
         </div>
         <div class="center-shot">
           <img src="assets/center.png" alt="SysHUD 监控中心：左侧设置、右侧 Top10 与 7 天磁盘曲线" />
@@ -475,15 +473,15 @@
         <div class="center-points">
           <div class="card">
             <strong>CPU / GPU / 内存 Top10</strong>
-            <p>每张卡按自己的指标独立排序，不共用一份混合榜单。列表带真实进程图标，内存直接显示 GB，GPU 只列出真正有 GPU 活动的进程。</p>
+            <p>各指标独立排序，Top10，带真实图标。</p>
           </div>
           <div class="card">
             <strong>7 天磁盘曲线</strong>
-            <p>30 分钟一个桶、最多 336 个桶，持久化到本地。每块盘一条曲线，80% 阈值单独标线，重启后历史仍在。</p>
+            <p>30 分钟一桶，最多 336 桶，重启保留。</p>
           </div>
           <div class="card">
             <strong>高负载归因</strong>
-            <p>每个 ≥80% 的峰值都会记下该时段进程 IO 最高的应用，并附上峰值时刻的磁盘读写方向、吞吐与平均队列长度，例如「写入 114MB/s · 队列 3.2」；图下方列出最高的 3 次，带图标、盘符与时间。</p>
+            <p>≥80% 峰值记录应用与读写吞吐、队列，列出 Top3。</p>
           </div>
         </div>
       </section>
@@ -492,41 +490,35 @@
         <div class="split">
           <div>
             <div class="section-head">
-              <h2>三档状态，一眼判断</h2>
-              <p>进度条、百分比与磁盘负载条带共用同一套阈值，颜色只表达状态，不抢信息。</p>
+              <h2>三档状态</h2>
+              <p>颜色只表达状态。</p>
             </div>
             <div class="states">
               <div class="state">
                 <span class="swatch" style="background: linear-gradient(90deg,#22c55e,#4ade80)"></span>
-                <div><strong>绿色 · 正常</strong><span>仍有充足余量，不需要处理</span></div>
+                <div><strong>绿色 · 正常</strong><span>余量充足</span></div>
               </div>
               <div class="state">
                 <span class="swatch" style="background: linear-gradient(90deg,#f59e0b,#fbbf24)"></span>
-                <div><strong>橙色 · 有点吃力</strong><span>开始接近瓶颈，留意后台任务</span></div>
+                <div><strong>橙色 · 有点吃力</strong><span>CPU 70% / GPU 75% / 磁盘 80% 起</span></div>
               </div>
               <div class="state">
                 <span class="swatch" style="background: linear-gradient(90deg,#ef4444,#fb7185)"></span>
-                <div><strong>红色 · 吃满</strong><span>已经影响响应，考虑关掉大户</span></div>
+                <div><strong>红色 · 接近吃满</strong><span>CPU 88% / GPU 90% / 内存与磁盘 92% 起</span></div>
               </div>
             </div>
           </div>
           <div>
             <div class="section-head">
-              <h2>数据从哪来</h2>
-              <p>不装驱动、不读第三方服务，走 Windows 自带的性能计数器。</p>
+              <h2>数据来源</h2>
+              <p>单进程，直接读 Windows 计数器。</p>
             </div>
             <p style="color:var(--muted);font-size:14px;margin-top:0">
-              单个原生进程，直接调用 PDH 性能计数器
-              <code class="inline">\Processor(*)\% Processor Time</code>、
-              <code class="inline">\Process(*)\Working Set - Private</code>、
-              <code class="inline">\Process(*)\IO Data Bytes/sec</code>、
-              <code class="inline">\GPU Engine(*)\Utilization Percentage</code>、
-              <code class="inline">\LogicalDisk(*)\% Disk Time</code>；
-              进程枚举走 <code class="inline">NtQuerySystemInformation</code>，
-              不再启动 PowerShell 采样进程或 WMI 中转。
-              GPU 显存优先直连 <code class="inline">nvml.dll</code>，失败时回退到 PDH 汇总；
-              磁盘容量走 <code class="inline">DriveInfo</code>。悬浮窗的条带按 3 分钟一桶累积 40 桶，
-              监控中心按 30 分钟一桶累积 336 桶并写入 <code class="inline">disk_history.json</code>。
+              CPU / 进程 / 磁盘：PDH 计数器。<br />
+              进程枚举：<code class="inline">NtQuerySystemInformation</code>。<br />
+              GPU：<code class="inline">nvml.dll</code>，回退 PDH。<br />
+              内存 / 磁盘：<code class="inline">Win32_PhysicalMemory</code>、<code class="inline">DriveInfo</code>。<br />
+              历史：悬浮窗 40 × 3 分钟；监控中心 336 × 30 分钟，写入 <code class="inline">disk_history.json</code>。
             </p>
           </div>
         </div>
@@ -535,7 +527,7 @@
       <section id="perf">
         <div class="section-head">
           <h2>开销实测</h2>
-          <p>i7-12700（20 线程）、1.5 秒刷新，连续 60 秒采样。</p>
+          <p>i7-12700（20 线程），1.5 秒刷新。</p>
         </div>
         <table>
           <thead>
@@ -546,8 +538,7 @@
           </tbody>
         </table>
         <p style="color:var(--dim);font-size:13px;margin:14px 2px 0">
-          单次采样约 3–15ms，在独立采样线程完成，不阻塞界面绘制；细条每 1.5 秒才重绘一次。
-          磁盘每轮只多读一个 LogicalDisk 计数器数组和一次 DriveInfo，开销在噪声范围内。
+          单次采样 3–15ms，在独立线程完成，不阻塞界面。
         </p>
       </section>
 
@@ -556,27 +547,26 @@
           <div>
             <div class="section-head">
               <h2>安装</h2>
-              <p>免安装，解压即用；建议放到用户目录，托盘图标更稳。</p>
+              <p>解压即用。</p>
             </div>
             <pre><code># 1. 从 Releases 下载 SysHUD-v2.0.0.zip 并解压
 # 2. 双击目录里的 syshud.exe
 #    或运行安装脚本：
 .\install.ps1</code></pre>
             <p style="color:var(--muted);font-size:14px">
-              安装脚本会把程序复制到
-              <code class="inline">%LOCALAPPDATA%\Programs\SysHUD</code> 并启动。
-              首次运行若 Windows 提示"未知发布者"，选择"仍要运行"即可。
+              <code class="inline">install.ps1</code> 安装到
+              <code class="inline">%LOCALAPPDATA%\Programs\SysHUD</code>。
+              首次运行若提示未知发布者，选择"仍要运行"。
             </p>
           </div>
           <div>
             <div class="section-head">
               <h2>托盘图标在哪</h2>
-              <p>Windows 11 默认把新图标收进任务栏的「^」溢出区。</p>
+              <p>Win11 默认折叠到 <code class="inline">^</code> 溢出区。</p>
             </div>
             <p style="color:var(--muted);font-size:14px">
-              点击任务栏的 <code class="inline">^</code> 就能看到 SysHUD；
-              想让它常驻可见区，到「设置 → 个性化 → 任务栏 → 其他系统托盘图标」把 SysHUD 打开。
-              单击图标打开设置面板，双击显示 / 隐藏悬浮窗，右键是完整菜单。
+              点击 <code class="inline">^</code> 找到 SysHUD；可在「设置 → 个性化 → 任务栏 →
+              其他系统托盘图标」固定。单击开监控中心，双击显示 / 隐藏。
             </p>
           </div>
         </div>
@@ -589,23 +579,23 @@
         <div class="faq">
           <details>
             <summary>为什么托盘里找不到图标？</summary>
-            <p>先看任务栏的 <code class="inline">^</code> 溢出区。Win11 对新图标默认折叠；若在"其他系统托盘图标"里被关掉，图标会完全不显示。另外，从带沙箱 ACL 的目录启动时资源管理器可能不注册图标，建议用 <code class="inline">install.ps1</code> 安装到用户目录。</p>
+            <p>先看 <code class="inline">^</code> 溢出区与「其他系统托盘图标」；仍没有就用 <code class="inline">install.ps1</code> 装到用户目录。</p>
           </details>
           <details>
             <summary>需要管理员权限吗？</summary>
-            <p>不需要。程序只读性能计数器与自身配置，配置写在 <code class="inline">%APPDATA%\SysHUD-Rust</code>。</p>
+            <p>不需要。只读性能计数器，配置在 <code class="inline">%APPDATA%\SysHUD-Rust</code>。</p>
           </details>
           <details>
             <summary>支持哪些系统？</summary>
-            <p>Windows 10 / 11 x64。GPU 的每进程占用依赖 PDH 的 GPU Engine 计数器；部分老驱动或 WMI 兜底模式下只显示总占用。</p>
+            <p>Windows 10 / 11 x64。GPU 每进程占用依赖 PDH GPU Engine。</p>
           </details>
           <details>
             <summary>会不会影响游戏帧数？</summary>
-            <p>悬浮窗空闲实测约 2.1–2.3% 单核、约 0.11% 全机占用，每 1.5 秒采样一次；采样在独立线程完成，单次 3–15ms。监控中心只在打开时绘制，磁盘历史最多每 2 分钟落盘一次；若在意极限帧率，可在设置里把刷新间隔调到 3 秒。</p>
+            <p>空闲约 2.1–2.3% 单核、161 MB；采样在独立线程。可在设置改为 3 秒刷新。</p>
           </details>
           <details>
             <summary>磁盘高负载归因准确吗？</summary>
-            <p>应用归因取该 30 分钟桶内、峰值时刻进程 IO 最高的进程；读写方向、吞吐和队列是磁盘级真实计数器，能说明峰值是在大量读还是大量写、队列是否积压。Windows 没有公开的「每进程 × 每块盘」计数器，所以应用部分仍是基于进程总 IO 的近似判断；病毒扫描、系统服务等高 IO 进程也可能被记为归因对象。</p>
+            <p>应用按进程总 IO 近似；读 / 写、吞吐与队列是磁盘级真实数据。</p>
           </details>
         </div>
       </section>
